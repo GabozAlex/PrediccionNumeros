@@ -66,11 +66,9 @@ def main():
     # train RF and XGB
     pipe_rf = analizador.crear_pipeline_ml(RandomForestClassifier(n_estimators=150, max_depth=15, random_state=42, n_jobs=-1), numeric_features, categorical_features)
     pipe_rf.fit(X_train, y_train)
-    clf_rf = pipe_rf.named_steps['classifier']
     # XGBoost: use a smaller, faster config to keep runtime reasonable
     pipe_xgb = analizador.crear_pipeline_ml(XGBClassifier(n_estimators=80, max_depth=4, random_state=42, verbosity=0, n_jobs=4, eval_metric='mlogloss'), numeric_features, categorical_features)
     pipe_xgb.fit(X_train, y_train)
-    clf_xgb = pipe_xgb.named_steps['classifier']
 
     classes = clf_rf.classes_
 

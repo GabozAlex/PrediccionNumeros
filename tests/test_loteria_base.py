@@ -41,7 +41,6 @@ def _synthetic_data(n_dias=5, horas=None):
             })
     return pd.DataFrame(rows)
 
-
 class TestLoteriaBase:
     def setup_method(self):
         self.config = _config()
@@ -167,50 +166,41 @@ class TestLoteriaBase:
         assert len(rankings) == min(20, len(animales))
         assert len(combined) == len(animales)
 
-    def test_predecir_top_k_por_hora_sin_modelo(self):
-        df = self.df_feat.copy()
-        if 'Hora_Sorteo' not in df.columns:
-            df['Hora_Sorteo'] = df['Hora'].astype(str).str.strip().str.zfill(8)
-        from sklearn.ensemble import RandomForestClassifier
-        from sklearn.preprocessing import LabelEncoder
-        le = LabelEncoder()
-        le.fit(self.config['animales'])
-        X = df[['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora', 'Prob_Trans_Markov',
-                'Frecuencia_10', 'Sorteos_Desde_Aparicion']].dropna()
-        y = le.transform(df.loc[X.index, 'Animal'])
-        rf = RandomForestClassifier(n_estimators=10, random_state=42)
-        rf.fit(X, y)
-        from sklearn.compose import ColumnTransformer
-        from sklearn.pipeline import Pipeline
-        from sklearn.preprocessing import OneHotEncoder
-        preprocessor = ColumnTransformer([
-            ('cat', OneHotEncoder(handle_unknown='ignore', sparse_output=False), ['Hora_Sorteo']),
-            ('num', 'passthrough', ['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora',
-                                    'Prob_Trans_Markov', 'Frecuencia_10', 'Sorteos_Desde_Aparicion'])
-        ], remainder='drop')
-        pipe = Pipeline([('preprocessor', preprocessor), ('classifier', rf)])
-        pipe.fit(df[['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora',
-                     'Prob_Trans_Markov', 'Frecuencia_10', 'Sorteos_Desde_Aparicion', 'Hora_Sorteo']].dropna(),
-                 y)
-        matriz = self.loteria.predecir_top_k_por_hora(pipe, le, df.copy(), k=5)
-        assert isinstance(matriz, dict)
-        if matriz:
-            for hora, animals in matriz.items():
-                assert len(animals) <= 5
-
-    def test_preparar_datos_ml_completo(self):
-        df_feat = self.df_feat.copy()
-        X, Y, le, _, _, available = self.loteria.preparar_datos_ml_completo(df_feat)
-        assert len(X) > 0
-        assert len(Y) == len(X)
-        assert len(le.classes_) == 38
-        cols = ['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora',
-                'Prob_Trans_Markov', 'Frecuencia_10', 'Sorteos_Desde_Aparicion']
-        for c in cols:
-            assert c in available, f"{c} not in available features"
-
     def test_repoblar_sin_error(self):
         try:
             self.loteria.verificar_diccionario_animales()
         except Exception as e:
             assert False, f"verificar_diccionario_animales raised {e}"
+
+    def test_generar_prediccion_markov_structured(self):
+        data = self.loteria.generar_prediccion_markov(self.df_feat, top_k=38)
+        assert 'top' in data
+        assert 'por_hora' in data
+        assert 'ultimo' in data
+        assert len(data['top']) >= 1
+        assert len(data['por_hora']) == 12
+        for h, items in data['por_hora'].items():
+            assert len(items) >= 1
+        u = data['ultimo']
+        assert all(k in u for k in ('fecha', 'hora', 'num', 'animal'))
+
+    def test_prediccion_markov_dia_semana_structured(self):
+        data = self.loteria.prediccion_markov_dia_semana(self.df_feat, top_k=38)
+        assert 'top' in data
+        assert 'por_hora' in data
+        assert 'dia' in data
+        assert 'ultimo' in data
+        assert len(data['top']) >= 1
+        assert len(data['por_hora']) == 12
+        u = data['ultimo']
+        assert all(k in u for k in ('fecha', 'hora', 'num', 'animal'))
+
+    def test_probabilidad_maxima_por_hora_structured(self):
+        data = self.loteria.probabilidad_maxima_por_hora(self.df_feat)
+        assert 'top' in data
+        assert 'por_hora' in data
+        assert 'ultimo' in data
+        assert len(data['top']) >= 1
+        assert len(data['por_hora']) == 12
+        u = data['ultimo']
+        assert all(k in u for k in ('fecha', 'hora', 'num', 'animal'))

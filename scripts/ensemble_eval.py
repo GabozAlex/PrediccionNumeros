@@ -84,7 +84,7 @@ if __name__ == '__main__':
     pipe = analizador.crear_pipeline_ml(RandomForestClassifier(n_estimators=150, max_depth=15, random_state=42, n_jobs=-1), numeric_features, categorical_features)
     pipe.fit(X_train, y_train)
     rf_proba = pipe.predict_proba(X_rows)
-    rf_classes = pipe.named_steps['classifier'].classes_
+    rf_classes = pipe.named_steps['model'].classes_
 
     # prepare training df for analytical model sources (use same d_train as get_prediccion_combinada expects full dataframe)
     d_train = df[df['Fecha'].dt.date.isin(fechas_train)].copy()

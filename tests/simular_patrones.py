@@ -24,7 +24,7 @@ RESULTADOS = {}
 def probar_funcion(loteria, datos, nombre, func, *args, **kwargs):
     print(f"  {nombre}...", end=" ")
     try:
-        if nombre in ('get_matriz_global', 'get_matriz_hora', 'get_matriz_segundo_orden',
+        if nombre in ('get_matriz_global', 'get_matriz_hora',
                       'get_prediccion_combinada', 'analizar_coocurrencias',
                       'analizar_coocurrencias_por_rango', 'analizar_frecuencia_por_dia_semana',
                       'analizar_secuencias_aciertos_fallos', 'comparar_estrategias',
@@ -94,11 +94,6 @@ for fname in EXCEL_FILES:
             resultados['get_prediccion_combinada'] = probar_funcion(
                 loteria, datos, 'get_prediccion_combinada',
                 loteria.get_prediccion_combinada, 5, h_o, h_d, top_k=10)
-
-        # get_matriz_segundo_orden
-        resultados['get_matriz_segundo_orden'] = probar_funcion(
-            loteria, datos, 'get_matriz_segundo_orden',
-            loteria.get_matriz_segundo_orden, 5, 10, top_k=38)
 
         # preparar_datos_markov + construir_matrices_markov
         resultados['construir_matrices_markov'] = probar_funcion(

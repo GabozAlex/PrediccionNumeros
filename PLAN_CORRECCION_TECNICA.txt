@@ -1,0 +1,74 @@
+# PLAN DE EJECUCIÓN Y CORRECCIÓN TÉCNICA: PrediccionNumeros
+# (Documento histórico / de referencia. Parte del trabajo descrito puede ya estar aplicado o evolucionado en el código actual.)
+
+## 🎯 Objetivo General
+Eliminar la fuga de datos (Data Leakage) en el cálculo de características (features), separar correctamente las variables de entrada (X) de las variables objetivo (Y), y obtener métricas de precisión 100% reales en condiciones de inferencia en vivo.
+
+---
+
+## 🚩 Fase 1: Corrección de Fuga de Datos en `loteria_base.py`
+
+### Problema Identificado:
+En la función `agregar_caracteristicas_avanzadas(self, datos)` de `loteria_base.py`, varias operaciones de ventana móvil (`.rolling()`) y transformaciones se ejecutan sobre la fila actual sin aplicar un desplazamiento (`.shift(1)`). Esto hace que las variables de la jugada actual contengan el resultado de esa misma jugada.
+
+### Tareas de Corrección:
+1. **Corregir Medias y Desviaciones Móviles:**
+   * Cambiar `df['Numero'].rolling(5, min_periods=1).mean()` por:
+     `df['Numero'].shift(1).rolling(5, min_periods=1).mean()`
+   * Cambiar `df['Num_Int'].rolling(5, min_periods=1).mean()` por:
+     `df['Num_Int'].shift(1).rolling(5, min_periods=1).mean()`
+   * Aplicar `.shift(1)` a todas las variables `Std_Movil_5`, `Media_5_N` y `Std_5_N`.
+
+2. **Corregir Conteo de Frecuencias Históricas (`Frecuencia_Animal_10`):**
+   * Asegurar que el conteo de frecuencia de las últimas 10 apariciones solo cuente sorteos anteriores:
+     `df.groupby('Animal')['Animal'].transform(lambda x: x.shift(1).rolling(10, min_periods=1).count())`
+
+---
+
+## 🚪 Fase 2: Purificación de Variables de Entrada (X) vs Objetivo (Y)
+
+### Problema Identificado:
+En `loteria_ml.py`, las listas `categorical_features` y `numeric_features` incluyen `'Animal'`, `'Color_Numero'`, `'Paridad_Numero'` y `'Grupo_Ruleta'` de la fila actual. En una predicción en vivo, **esos valores no se conocen antes de que ocurra el sorteo**.
+
+### Tareas de Corrección:
+1. **Redefinir `categorical_features` en `loteria_ml.py` y `loteria_base.py`:**
+   * **Variables VÁLIDAS para X (Solo del Pasado o del Contexto Horario):**
+     * `Animal_Previo`, `Color_Previo`, `Paridad_Previo`, `Grupo_Ruleta_Previo`, `Repite_Animal`, `Mismo_Animal_3_Sorteos`, `Repite_Num`, `Mismo_Num_3`.
+   * **ELIMINAR de X (Variables del sorteo actual):**
+     * `'Animal'`, `'Color_Numero'`, `'Paridad_Numero'`, `'Grupo_Ruleta'`, `'Numero'`, `'Num_Int'`.
+
+2. **Confirmar la Variable Objetivo (Y):**
+   * Y = `Num_Int` (o `Animal`) del sorteo actual.
+
+---
+
+## 📊 Fase 3: Re-evaluación y Backtesting Realista
+
+### Tareas de Corrección:
+1. **Ejecutar Evaluación de Validation Walk-Forward:**
+   * Modificar/ejecutar `scripts/eval_lgb.py` utilizando los datos corregidos sin fuga.
+2. **Establecer la Línea Base de Comparación (Baseline):**
+   * Comparar la precisión obtenida contra la probabilidad al azar puro:
+     * **Top-1 (Azar)**: 1 / 38 = 2.63%
+     * **Top-5 (Azar)**: 5 / 38 = 13.16%
+     * **Top-10 (Azar)**: 10 / 38 = 26.31%
+3. **Calcular la Precisión Real Obtenida:**
+   * Determinar el margen de ganancia estadístico real del modelo sobre el azar puro.
+
+---
+
+## 🛠️ Fase 4: Limpieza y Refactorización del Código
+
+### Archivos a Modificar:
+1. `loteria_base.py`:
+   * Modificar `agregar_caracteristicas_avanzadas()`.
+   * Actualizar los métodos de preparación de datos `preparar_datos_ml_completo()`.
+2. `loteria_ml.py`:
+   * Corregir las listas `numeric_features` y `categorical_features` en `MLModelHandler`.
+3. `train_all.py` y `scripts/eval_lgb.py`:
+   * Re-entrenar los modelos guardados en la carpeta `models/` con la lógica libre de fugas.
+
+---
+
+### 📝 Resumen para el asistente:
+"Revisa el plan de corrección para `PrediccionNumeros`. Debes corregir la fuga de datos (data leakage) en `loteria_base.py` aplicando `.shift(1)` a los cálculos móviles (`rolling`), y retirar las variables del sorteo actual (`Animal`, `Color_Numero`, `Paridad_Numero`) de la lista de features X en `loteria_ml.py`."

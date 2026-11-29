@@ -1,21 +1,11 @@
 import pandas as pd
 import os
 import numpy as np
-import pickle
-import joblib
 import json
 from datetime import datetime, date, timedelta
 
-from sklearn.model_selection import TimeSeriesSplit, RandomizedSearchCV
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.preprocessing import LabelEncoder, OneHotEncoder
-from sklearn.compose import ColumnTransformer
-from sklearn.pipeline import Pipeline
-from xgboost import XGBClassifier
-import lightgbm as lgb
 
 from utils import setup_logging, mostrar_menu, ANIMALES_38, GRUPOS_ANIMALES, HORA_MAP_12_TO_24, ANIMAL_A_NUM_INT, NUM_INT_A_ANIMAL
-
 
 class Loteria:
     """Base class for lottery analysis and prediction (38 animals, 0-37 range)."""
@@ -32,6 +22,13 @@ class Loteria:
         self.animal_a_num_int = ANIMAL_A_NUM_INT
         self.num_int_a_animal = NUM_INT_A_ANIMAL
         self._cache_markov = {}
+        self._matriz_hora_cache = None
+        self._matriz_hora_cache_key = None
+        try:
+            from loteria_ml import MLModelHandler
+            self.ml_handler = MLModelHandler(config, self.logger)
+        except Exception:
+            self.ml_handler = None
 
     def _transiciones_markov(self, df):
         from collections import defaultdict
@@ -135,13 +132,13 @@ class Loteria:
             axis=1
         )
         df['Frecuencia_Animal_10'] = df.groupby('Animal')['Animal'].transform(
-            lambda x: x.rolling(10, min_periods=1).count()
+            lambda x: x.shift(1).rolling(10, min_periods=1).count()
         )
         df['Repite_Animal'] = (df['Animal'] == df['Animal_Previo']).astype(int)
         df['Mismo_Animal_3_Sorteos'] = (df['Animal'] == df['Animal'].shift(1)) & (df['Animal'] == df['Animal'].shift(2))
         df['Mismo_Animal_3_Sorteos'] = df['Mismo_Animal_3_Sorteos'].astype(int)
-        df['Media_Movil_5'] = df['Numero'].rolling(5, min_periods=1).mean()
-        df['Std_Movil_5'] = df['Numero'].rolling(5, min_periods=1).std()
+        df['Media_Movil_5'] = df['Numero'].shift(1).rolling(5, min_periods=1).mean()
+        df['Std_Movil_5'] = df['Numero'].shift(1).rolling(5, min_periods=1).std()
         df['Hora_Sorteo'] = df['Hora'].astype(str).str.strip().str.zfill(8)
         # Features basadas en Num_Int
         df['Num_Int_Prev'] = df['Num_Int'].shift(1)
@@ -149,8 +146,8 @@ class Loteria:
             lambda row: self.calcular_diferencia_ciclica(row['Num_Int'], row['Num_Int_Prev'], max_val=38),
             axis=1
         )
-        df['Media_5_N'] = df['Num_Int'].rolling(5, min_periods=1).mean()
-        df['Std_5_N'] = df['Num_Int'].rolling(5, min_periods=1).std()
+        df['Media_5_N'] = df['Num_Int'].shift(1).rolling(5, min_periods=1).mean()
+        df['Std_5_N'] = df['Num_Int'].shift(1).rolling(5, min_periods=1).std()
         df['Repite_Num'] = (df['Num_Int'] == df['Num_Int_Prev']).astype(int)
         df['Mismo_Num_3'] = ((df['Num_Int'] == df['Num_Int'].shift(1)) & (df['Num_Int'] == df['Num_Int'].shift(2))).astype(int)
 
@@ -339,1054 +336,29 @@ class Loteria:
         return df
 
     def preparar_datos_ml_completo(self, datos):
-        df_ml = datos.copy()
-        animales_validos = list(self.animales_carac.keys())
-        df_ml = df_ml[df_ml['Animal'].isin(animales_validos)].copy()
-        df_ml = df_ml[df_ml['Num_Int'].between(0, 37)].copy()
-        if len(df_ml) < 50:
-            self.logger.warning(f"Solo {len(df_ml)} registros validos. Se recomiendan al menos 50.")
-        # Filter to period where all Num_Int values (0-37) are present
-        if 'Fecha' in df_ml.columns:
-            sorted_dates = sorted(df_ml['Fecha'].unique())
-            all_nums = set(range(38))
-            seen_nums = set()
-            min_date = sorted_dates[0]
-            for d in sorted_dates:
-                df_dia = df_ml[df_ml['Fecha'] == d]
-                seen_nums.update(df_dia['Num_Int'].unique())
-                if seen_nums == all_nums:
-                    min_date = d
-                    break
-            before = len(df_ml)
-            df_ml = df_ml[df_ml['Fecha'] >= min_date].copy()
-            after = len(df_ml)
-            if before != after:
-                self.logger.info(f"Filtrados datos desde {min_date}: {before} -> {after} registros (quitados {before-after} historicos)")
-        numeric_features = ['Dif_Ciclica_N', 'Prob_Num_Hora', 'Gap_Num', 'Repite_Num',
-                            'Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora', 'Prob_Trans_Markov',
-                            'Frecuencia_10', 'Sorteos_Desde_Aparicion',
-                            'Color_Previo', 'Paridad_Previo',
-                            'Racha_Num', 'Mismo_Num_3', 'Media_5_N', 'Std_5_N',
-                            'Prob_Cooc', 'Lift_Dia',
-                            'Lag_2_Num', 'Lag_12_Num', 'Lag_24_Num',
-                            'Dif_Num_2',
-                            'Hora_Sin', 'Hora_Cos', 'Dia_Sin', 'Dia_Cos', 'Mes_Sin', 'Mes_Cos',
-                            'Freq_Dia_Num']
-        categorical_features = ['Hora_Sorteo']
-        if 'Hora_Sorteo' not in df_ml.columns:
-            df_ml['Hora_Sorteo'] = df_ml['Hora'].astype(str).str.strip().str.zfill(8)
-        # Target: Num_Int (0-37) instead of encoded animal names
-        le_y = LabelEncoder()
-        le_y.fit(sorted(range(38)))
-        Y = df_ml['Num_Int']
-        self.logger.info(f"Target: Num_Int (clases 0-37, {Y.nunique()} valores unicos)")
-        available_features = []
-        for feature in numeric_features + categorical_features:
-            if feature in df_ml.columns:
-                available_features.append(feature)
-        X = df_ml[available_features].copy()
-        filas_antes = len(X)
-        X = X.dropna()
-        filas_despues = len(X)
-        if filas_antes != filas_despues:
-            self.logger.info(f"Eliminadas {filas_antes - filas_despues} filas con valores NaN")
-        Y = Y.loc[X.index]
-        self.logger.info(f"Datos ML preparados: {len(X)} muestras, {len(available_features)} caracteristicas")
-        self.logger.debug(f"   Caracteristicas: {available_features}")
-        return X, Y, le_y, numeric_features, categorical_features, available_features
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.preparar_datos_ml_completo(datos)
 
-    def crear_pipeline_ml(self, modelo, numeric_features, categorical_features):
-        preprocessor = ColumnTransformer(
-            transformers=[
-                ('cat', OneHotEncoder(handle_unknown='ignore', sparse_output=False), categorical_features),
-                ('num', 'passthrough', numeric_features)
-            ],
-            remainder='drop'
-        )
-        clf = Pipeline(steps=[('preprocessor', preprocessor),
-                              ('classifier', modelo)])
-        return clf
-
-    def calcular_precision_top_k(self, y_real, y_proba, k=3):
-        top_k_predicciones = np.argsort(y_proba, axis=1)[:, -k:]
-        correctos = 0
-        for i, real in enumerate(y_real):
-            if real in top_k_predicciones[i]:
-                correctos += 1
-        return correctos / len(y_real)
-
-    def entrenar_modelo_ml(self, X, Y, modelo, modelo_nombre, numeric_features, categorical_features):
-        self.logger.info(f"Entrenando {modelo_nombre} con {len(X)} sorteos")
-        tscv = TimeSeriesSplit(n_splits=5)
-        pipeline = self.crear_pipeline_ml(modelo, numeric_features, categorical_features)
-        for train_index, test_index in tscv.split(X):
-            X_train, X_test = X.iloc[train_index], X.iloc[test_index]
-            Y_train, Y_test = Y.iloc[train_index], Y.iloc[test_index]
-            pipeline.fit(X_train, Y_train)
-            accuracy = pipeline.score(X_test, Y_test)
-            self.logger.info(f"Precision de la validacion temporal: {accuracy:.2%}")
-        return pipeline
-
-    def predecir_top_k_por_hora(self, pipeline, le_y, df_ml, k=25):
-        matriz_prediccion_ia = {}
-        if 'Hora_Sorteo' not in df_ml.columns:
-            df_ml['Hora_Sorteo'] = df_ml['Hora'].astype(str).str.strip().str.zfill(8)
-        horas_sorteo = sorted(df_ml['Hora_Sorteo'].unique())
-        numeric_candidates = ['Dif_Ciclica_N', 'Prob_Num_Hora', 'Gap_Num', 'Repite_Num',
-                              'Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora', 'Prob_Trans_Markov',
-                              'Frecuencia_10', 'Sorteos_Desde_Aparicion',
-                              'Color_Previo', 'Paridad_Previo',
-                              'Racha_Num', 'Mismo_Num_3', 'Media_5_N', 'Std_5_N',
-                              'Prob_Cooc', 'Lift_Dia',
-                              'Lag_2_Num', 'Lag_12_Num', 'Lag_24_Num',
-                              'Dif_Num_2',
-                              'Hora_Sin', 'Hora_Cos', 'Dia_Sin', 'Dia_Cos', 'Mes_Sin', 'Mes_Cos',
-                              'Freq_Dia_Num']
-        available_numeric = [f for f in numeric_candidates if f in df_ml.columns]
-        all_features = available_numeric + ['Hora_Sorteo']
-        self.logger.info(f"Generando Matriz de Prediccion TOP-{k} de la IA ({len(all_features)} features)...")
-        for hora in horas_sorteo:
-            df_hora = df_ml[df_ml['Hora_Sorteo'] == hora].iloc[[-1]].copy()
-            if df_hora.isnull().any().any() or df_hora.empty:
-                continue
-            X_query = df_hora[all_features]
-            try:
-                y_proba = pipeline.predict_proba(X_query)[0]
-                indices_top_k = np.argsort(y_proba)[::-1][:k]
-                # indices son directamente los Num_Int predecidos (0-37)
-                matriz_prediccion_ia[hora] = indices_top_k.tolist()
-            except Exception as e:
-                self.logger.warning(f"Error en hora {hora}: {e}")
-                continue
-        self.logger.info(f"Matriz generada con {len(matriz_prediccion_ia)} horas")
-        return matriz_prediccion_ia
-
-    def _top25_cv_scorer(self, estimator, X, y):
-        try:
-            y_proba = estimator.predict_proba(X)
-            top20 = np.argsort(y_proba, axis=1)[:, -25:]
-            correct = 0
-            for i, true_val in enumerate(y):
-                if true_val in top20[i]:
-                    correct += 1
-            return correct / len(y)
-        except Exception:
-            return 0.0
-
-    def optimizar_hiperparametros_rf(self, X, Y, numeric_features, categorical_features):
-        self.logger.info("Iniciando optimizacion de Random Forest...")
-        param_dist = {
-            'classifier__n_estimators': [50, 100, 150, 200],
-            'classifier__max_depth': [5, 10, 15, 20, None],
-            'classifier__min_samples_split': [2, 5, 10],
-            'classifier__min_samples_leaf': [1, 2, 4],
-            'classifier__max_features': ['sqrt', 'log2', None]
-        }
-        modelo_base = RandomForestClassifier(random_state=42, n_jobs=-1)
-        pipeline_base = self.crear_pipeline_ml(modelo_base, numeric_features, categorical_features)
-        tscv = TimeSeriesSplit(n_splits=3)
-        random_search = RandomizedSearchCV(
-            pipeline_base,
-            param_distributions=param_dist,
-            n_iter=6,
-            cv=tscv,
-            scoring=self._top25_cv_scorer,
-            n_jobs=2,
-            random_state=42,
-            verbose=1,
-            error_score=0.0
-        )
-        random_search.fit(X, Y)
-        self.logger.info(f"Mejores parametros RF: {random_search.best_params_}")
-        self.logger.info(f"Mejor score RF (Top-25): {random_search.best_score_:.4f}")
-        return random_search.best_estimator_
-
-    def optimizar_hiperparametros_xgb(self, X, Y, numeric_features, categorical_features):
-        """Optimiza hiperparametros para XGBoost"""
-        self.logger.info("Iniciando optimizacion de XGBoost...")
-        param_dist = {
-            'classifier__n_estimators': [50, 100, 150, 200],
-            'classifier__max_depth': [3, 5, 7, 9],
-            'classifier__learning_rate': [0.01, 0.1, 0.2, 0.3],
-            'classifier__subsample': [0.8, 0.9, 1.0],
-            'classifier__colsample_bytree': [0.8, 0.9, 1.0],
-            'classifier__gamma': [0, 0.1, 0.2, 0.3]
-        }
-        # Ensure all classes are present in the dataset for XGBoost
-        y_unique = np.unique(Y)
-        n_classes_expected = len(y_unique)
-        # Remove rows with classes that would break TimeSeriesSplit folds
-        # by ensuring each fold has at least min_samples_per_class
-        min_samples = Y.value_counts().min()
-        if min_samples < 3:
-            self.logger.warning(f"Clase con solo {min_samples} muestras - puede causar errores en XGBoost")
-        modelo_base = XGBClassifier(
-            use_label_encoder=False,
-            eval_metric='mlogloss',
-            random_state=42,
-            n_jobs=-1
-        )
-        pipeline_base = self.crear_pipeline_ml(modelo_base, numeric_features, categorical_features)
-        tscv = TimeSeriesSplit(n_splits=3)
-        random_search = RandomizedSearchCV(
-            pipeline_base,
-            param_distributions=param_dist,
-            n_iter=10,
-            cv=tscv,
-            scoring=self._top25_cv_scorer,
-            n_jobs=1,
-            random_state=42,
-            verbose=1,
-            error_score=0.0
-        )
-        random_search.fit(X, Y)
-        self.logger.info(f"Mejores parametros XGB: {random_search.best_params_}")
-        self.logger.info(f"Mejor score XGB (Top-25): {random_search.best_score_:.4f}")
-        return random_search.best_estimator_
-
-    def optimizar_hiperparametros_lgb(self, X, Y, numeric_features, categorical_features):
-        """Entrena LightGBM con parametros fijos optimos (sin grid search costoso)"""
-        self.logger.info("Entrenando LightGBM con parametros optimos...")
-        modelo_base = lgb.LGBMClassifier(
-            n_estimators=100,
-            learning_rate=0.1,
-            num_leaves=31,
-            subsample=0.8,
-            colsample_bytree=0.8,
-            random_state=42,
-            n_jobs=1,
-            verbose=-1
-        )
-        pipeline = self.crear_pipeline_ml(modelo_base, numeric_features, categorical_features)
-        pipeline.fit(X, Y)
-        self.logger.info("LightGBM entrenado exitosamente")
-        return pipeline
-
-    def entrenar_modelo_con_optimizacion(self, X, Y, tipo_modelo, numeric_features, categorical_features):
-        self.logger.info(f"Iniciando entrenamiento con optimizacion para {tipo_modelo}")
-        start_time = datetime.now()
-        if tipo_modelo == 'rf':
-            modelo_optimizado = self.optimizar_hiperparametros_rf(X, Y, numeric_features, categorical_features)
-            modelo_nombre = "Random Forest Optimizado"
-        elif tipo_modelo == 'xgb':
-            modelo_optimizado = self.optimizar_hiperparametros_xgb(X, Y, numeric_features, categorical_features)
-            modelo_nombre = "XGBoost Optimizado"
-        elif tipo_modelo == 'lgb':
-            modelo_optimizado = self.optimizar_hiperparametros_lgb(X, Y, numeric_features, categorical_features)
-            modelo_nombre = "LightGBM Optimizado"
-        else:
-            raise ValueError("Tipo de modelo no soportado")
-        tscv = TimeSeriesSplit(n_splits=5)
-        accuracies = []
-        top25_accuracies = []
-        for fold, (train_index, test_index) in enumerate(tscv.split(X)):
-            X_train, X_test = X.iloc[train_index], X.iloc[test_index]
-            Y_train, Y_test = Y.iloc[train_index], Y.iloc[test_index]
-            try:
-                modelo_optimizado.fit(X_train, Y_train)
-            except Exception as e:
-                self.logger.warning(f"Fold {fold+1} fit failed: {e}")
-                continue
-            try:
-                accuracy = modelo_optimizado.score(X_test, Y_test)
-                y_proba = modelo_optimizado.predict_proba(X_test)
-                top25_acc = self.calcular_precision_top_k(Y_test.values, y_proba, k=25)
-                accuracies.append(accuracy)
-                top25_accuracies.append(top25_acc)
-                self.logger.info(f"Fold {fold+1}: Accuracy = {accuracy:.2%}, Top-25 = {top25_acc:.2%}")
-            except Exception as e:
-                self.logger.warning(f"Fold {fold+1} evaluation failed: {e}")
-        tiempo_entrenamiento = datetime.now() - start_time
-        avg_accuracy = np.mean(accuracies)
-        avg_top25 = np.mean(top25_accuracies)
-        self.logger.info(f"RESULTADOS {modelo_nombre}:")
-        self.logger.info(f"   Accuracy Promedio: {avg_accuracy:.2%}")
-        self.logger.info(f"   Top-25 Accuracy: {avg_top25:.2%}")
-        self.logger.info(f"   Tiempo entrenamiento: {tiempo_entrenamiento}")
-        self.logger.info(f"   Mejor Fold: {max(accuracies):.2%}")
-        self.logger.info(f"Entrenamiento completado: {avg_accuracy:.2%} accuracy, {avg_top25:.2%} top-25")
-        return modelo_optimizado
-
-    def guardar_modelo(self, modelo, le_y, metricas, nombre_modelo):
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        modelo_dir = f"{self.config['modelos_dir']}/{nombre_modelo}_{timestamp}"
-        if not os.path.exists(self.config['modelos_dir']):
-            os.makedirs(self.config['modelos_dir'])
-        if not os.path.exists(modelo_dir):
-            os.makedirs(modelo_dir)
-        modelo_path = f"{modelo_dir}/modelo.joblib"
-        joblib.dump(modelo, modelo_path)
-        le_path = f"{modelo_dir}/label_encoder.joblib"
-        joblib.dump(le_y, le_path)
-        metricas_path = f"{modelo_dir}/metricas.json"
-        with open(metricas_path, 'w') as f:
-            json.dump(metricas, f, indent=2)
-        info = {
-            'nombre_modelo': nombre_modelo,
-            'fecha_entrenamiento': timestamp,
-            'caracteristicas_usadas': list(metricas.get('caracteristicas', [])),
-            'num_muestras': metricas.get('num_muestras', 0)
-        }
-        info_path = f"{modelo_dir}/info.json"
-        with open(info_path, 'w') as f:
-            json.dump(info, f, indent=2)
-        self.logger.info(f"Modelo guardado en: {modelo_dir}")
-        return modelo_dir
-
-    def cargar_modelo(self, modelo_dir):
-        try:
-            modelo_path = f"{modelo_dir}/modelo.joblib"
-            le_path = f"{modelo_dir}/label_encoder.joblib"
-            if os.path.exists(modelo_path) and os.path.exists(le_path):
-                modelo = joblib.load(modelo_path)
-                le_y = joblib.load(le_path)
-            else:
-                # Fallback to old pickle files for backward compatibility
-                with open(f"{modelo_dir}/modelo.pkl", 'rb') as f:
-                    modelo = pickle.load(f)
-                with open(f"{modelo_dir}/label_encoder.pkl", 'rb') as f:
-                    le_y = pickle.load(f)
-            with open(f"{modelo_dir}/metricas.json", 'r') as f:
-                metricas = json.load(f)
-            self.logger.info(f"Modelo cargado desde: {modelo_dir}")
-            return modelo, le_y, metricas
-        except Exception as e:
-            self.logger.error(f"Error cargando modelo: {e}")
-            return None, None, None
-
-    def cargar_ultimo_modelo(self, tipo_modelo):
-        # Try per-lottery directory first, then fallback to old flat modelos/
-        search_dirs = [self.config['modelos_dir'], 'modelos']
-        for search_dir in search_dirs:
-            if not os.path.exists(search_dir):
-                continue
-            modelos_dir = []
-            for dir_name in os.listdir(search_dir):
-                if dir_name.startswith(tipo_modelo):
-                    modelos_dir.append(dir_name)
-            if modelos_dir:
-                modelos_dir.sort(reverse=True)
-                ultimo_modelo_dir = os.path.join(search_dir, modelos_dir[0])
-                modelo, le_y, metricas = self.cargar_modelo(ultimo_modelo_dir)
-                if modelo:
-                    self.logger.info(f"Modelo cargado: {ultimo_modelo_dir}")
-                    self.logger.info(f"   Fecha entrenamiento: {metricas.get('fecha_entrenamiento', 'N/A')}")
-                    self.logger.info(f"   Muestras: {metricas.get('num_muestras', 'N/A')}")
-                    acc = metricas.get('accuracy_promedio', None)
-                    if acc is not None:
-                        self.logger.info(f"   Accuracy: {acc:.2%}")
-                    else:
-                        self.logger.info(f"   Accuracy: N/A")
-                return modelo, le_y, metricas
-        self.logger.warning(f"No se encontraron modelos de tipo: {tipo_modelo}")
-        return None, None, None
+    def crear_pipeline_ml(self, modelo, numeric_features=None, categorical_features=None):
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.crear_pipeline_ml(modelo, numeric_features, categorical_features)
 
     def random_forest_optimizado(self, datos):
-        try:
-            self.logger.info("Ejecutando Random Forest Optimizado")
-            datos_con_features = self.agregar_caracteristicas_avanzadas(datos.copy())
-            X, Y, le_y, numeric_features, categorical_features, available_features = self.preparar_datos_ml_completo(datos_con_features)
-            if len(X) < 50:
-                self.logger.warning(f"Datos insuficientes: {len(X)} muestras (minimo 50 recomendado)")
-                self.logger.info("Se recomiendan al menos 50 muestras para optimizacion")
-                return None
-            modelo_optimizado = self.entrenar_modelo_con_optimizacion(
-                X, Y, 'rf', numeric_features, categorical_features
-            )
-            matriz_prediccion = self.predecir_top_k_por_hora(
-                modelo_optimizado, le_y, datos_con_features.copy(), k=25
-            )
-            metricas = {
-                'accuracy_promedio': np.mean([modelo_optimizado.score(X, Y)]),
-                'num_muestras': len(X),
-                'caracteristicas': available_features,
-                'fecha_entrenamiento': datetime.now().isoformat()
-            }
-            modelo_dir = self.guardar_modelo(modelo_optimizado, le_y, metricas, "random_forest")
-            self.logger.info(f"Modelo optimizado guardado en: {modelo_dir}")
-            return matriz_prediccion
-        except Exception as e:
-            self.logger.error(f"Error en Random Forest optimizado: {e}")
-            self.logger.exception(e)
-            return None
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.random_forest_optimizado(datos)
 
     def xgboost_optimizado(self, datos):
-        try:
-            self.logger.info("Ejecutando XGBoost Optimizado")
-            datos_con_features = self.agregar_caracteristicas_avanzadas(datos.copy())
-            X, Y, le_y, numeric_features, categorical_features, available_features = self.preparar_datos_ml_completo(datos_con_features)
-            if len(X) < 50:
-                self.logger.warning(f"Datos insuficientes: {len(X)} muestras")
-                self.logger.info("Se recomiendan al menos 50 muestras para optimizacion")
-                return None
-            modelo_optimizado = self.entrenar_modelo_con_optimizacion(
-                X, Y, 'xgb', numeric_features, categorical_features
-            )
-            matriz_prediccion = self.predecir_top_k_por_hora(
-                modelo_optimizado, le_y, datos_con_features.copy(), k=25
-            )
-            metricas = {
-                'accuracy_promedio': np.mean([modelo_optimizado.score(X, Y)]),
-                'num_muestras': len(X),
-                'caracteristicas': available_features,
-                'fecha_entrenamiento': datetime.now().isoformat()
-            }
-            modelo_dir = self.guardar_modelo(modelo_optimizado, le_y, metricas, "xgboost")
-            self.logger.info(f"Modelo optimizado guardado en: {modelo_dir}")
-            return matriz_prediccion
-        except Exception as e:
-            self.logger.error(f"Error en XGBoost optimizado: {e}")
-            self.logger.exception(e)
-            return None
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.xgboost_optimizado(datos)
 
     def lightgbm_optimizado(self, datos):
-        try:
-            self.logger.info("Ejecutando LightGBM Optimizado")
-            datos_con_features = self.agregar_caracteristicas_avanzadas(datos.copy())
-            X, Y, le_y, numeric_features, categorical_features, available_features = self.preparar_datos_ml_completo(datos_con_features)
-            if len(X) < 50:
-                self.logger.warning(f"Datos insuficientes: {len(X)} muestras")
-                self.logger.info("Se recomiendan al menos 50 muestras para optimizacion")
-                return None
-            modelo_optimizado = self.entrenar_modelo_con_optimizacion(
-                X, Y, 'lgb', numeric_features, categorical_features
-            )
-            matriz_prediccion = self.predecir_top_k_por_hora(
-                modelo_optimizado, le_y, datos_con_features.copy(), k=25
-            )
-            metricas = {
-                'accuracy_promedio': np.mean([modelo_optimizado.score(X, Y)]),
-                'num_muestras': len(X),
-                'caracteristicas': available_features,
-                'fecha_entrenamiento': datetime.now().isoformat()
-            }
-            modelo_dir = self.guardar_modelo(modelo_optimizado, le_y, metricas, "lightgbm")
-            self.logger.info(f"Modelo optimizado guardado en: {modelo_dir}")
-            return matriz_prediccion
-        except Exception as e:
-            self.logger.error(f"Error en LightGBM optimizado: {e}")
-            self.logger.exception(e)
-            return None
-
-    def evaluacion_estrategia_frecuencia(self, datos):
-        self.logger.info("Evaluacion Estrategia DINAMICA (BASE: Frecuencia Historica por Num_Int)")
-        frecuencia_completa = datos.groupby('Hora')['Num_Int'].value_counts(normalize=True).mul(100).rename('Probabilidad').reset_index()
-        top_10_map = {}
-        for hora_24h in frecuencia_completa['Hora'].unique():
-            top_10_lista = frecuencia_completa[frecuencia_completa['Hora'] == hora_24h].head(25)['Num_Int'].tolist()
-            top_10_map[hora_24h] = top_10_lista
-        self.logger.info("Lista Top-25 generada para todas las horas.")
-        self.simular_estrategia(datos, top_10_map)
-
-    def evaluacion_estrategia_ia(self, datos, matriz_prediccion_ia):
-        self.logger.info("Evaluacion Estrategia DINAMICA (OPTIMIZADA: Prediccion de IA)")
-        top_10_map = matriz_prediccion_ia
-        self.logger.info(f"Matriz de prediccion cargada con {len(top_10_map)} horas.")
-        self.simular_estrategia(datos, top_10_map)
-
-    def simular_estrategia(self, datos, top_10_map):
-        HORAS_MANANA = ['08:00:00', '09:00:00', '10:00:00', '11:00:00', '12:00:00', '13:00:00']
-        HORAS_TARDE = ['14:00:00', '15:00:00', '16:00:00', '17:00:00', '18:00:00', '19:00:00']
-        GASTO_TARDE = 1200.0
-        GANANCIA_POR_ACIERTO = 600.0
-        if 'Fecha' not in datos.columns:
-            datos['Fecha'] = pd.to_datetime(datos['Timestamp']).dt.date
-        resultados_simulacion = []
-        for fecha, df_dia in datos.groupby('Fecha'):
-            aciertos_manana = 0
-            df_manana = df_dia[df_dia['Hora'].isin(HORAS_MANANA)].copy()
-            for _, row in df_manana.iterrows():
-                hora_filtro = row['Hora']
-                num_salio = row['Num_Int']
-                if hora_filtro in top_10_map and num_salio in top_10_map[hora_filtro]:
-                    aciertos_manana += 1
-            jugar_tarde = (aciertos_manana <= 1)
-            aciertos_tarde = 0
-            ganancia_bruta_tarde = 0
-            gasto_tarde = 0
-            df_tarde = df_dia[df_dia['Hora'].isin(HORAS_TARDE)].copy()
-            if jugar_tarde:
-                gasto_tarde = GASTO_TARDE
-                for _, row in df_tarde.iterrows():
-                    hora_filtro = row['Hora']
-                    num_salio = row['Num_Int']
-                    if hora_filtro in top_10_map and num_salio in top_10_map[hora_filtro]:
-                        aciertos_tarde += 1
-                ganancia_bruta_tarde = aciertos_tarde * GANANCIA_POR_ACIERTO
-            resultados_simulacion.append({
-                'Fecha': fecha,
-                'Aciertos_Manana': aciertos_manana,
-                'Jugar_Tarde': 'SI' if jugar_tarde else 'NO',
-                'Aciertos_Tarde': aciertos_tarde,
-                'Gasto': gasto_tarde,
-                'Ganancia_Bruta': ganancia_bruta_tarde,
-                'Ganancia_Neta': ganancia_bruta_tarde - gasto_tarde
-            })
-        df_resultados = pd.DataFrame(resultados_simulacion)
-        columnas_requeridas = ['Aciertos_Tarde', 'Jugar_Tarde', 'Ganancia_Neta']
-        for col in columnas_requeridas:
-            if col not in df_resultados.columns:
-                print(f"ERROR CRITICO: Columna '{col}' no se creo en los resultados")
-                print("Columnas disponibles:", list(df_resultados.columns))
-                return None
-        dias_completos = df_resultados[df_resultados['Aciertos_Tarde'].notna()]
-        total_dias = len(dias_completos)
-        total_dias_jugados = len(dias_completos[dias_completos['Jugar_Tarde'] == 'SI'])
-        gasto_total = df_resultados['Gasto'].sum()
-        ganancia_bruta_total = df_resultados['Ganancia_Bruta'].sum()
-        ganancia_neta_total = df_resultados['Ganancia_Neta'].sum()
-        self.logger.info("\n" + "="*70)
-        self.logger.info("        RESUMEN DE LA EVALUACION DE LA ESTRATEGIA DINAMICA")
-        self.logger.info("="*70)
-        self.logger.info(f"Dias Completos Analizados: {total_dias}")
-        self.logger.info(f"Dias Jugados: {total_dias_jugados}")
-        self.logger.info("-" * 70)
-        self.logger.info(f"Gasto Total: {gasto_total:,.2f} Bs")
-        self.logger.info(f"Ganancia Bruta Total: {ganancia_bruta_total:,.2f} Bs")
-        self.logger.info(f"GANANCIA/PERDIDA NETA TOTAL: {ganancia_neta_total:,.2f} Bs")
-        self.logger.info("-" * 70)
-        if gasto_total > 0:
-            roi = (ganancia_neta_total / gasto_total) * 100
-            self.logger.info(f"Retorno de la Inversion (ROI): {roi:,.2f}%")
-        if ganancia_neta_total > 0:
-            self.logger.info("La estrategia genero ganancias.")
-        elif ganancia_neta_total < 0:
-            self.logger.warning("La estrategia genero perdidas.")
-        else:
-            self.logger.info("Resultado: Punto de Equilibrio.")
-        self.logger.info("Auditoria Diaria de Dias Jugados ---")
-        df_jugados = df_resultados[df_resultados['Jugar_Tarde'] == 'SI']
-        if not df_jugados.empty:
-            top_10_mejor = df_jugados.sort_values(by='Ganancia_Neta', ascending=False).head(10)
-            top_10_peor = df_jugados.sort_values(by='Ganancia_Neta', ascending=True).head(10)
-            self.logger.info("TOP 10 Dias con Mayor Ganancia Neta:")
-            self.logger.info("\n" + top_10_mejor[['Fecha', 'Aciertos_Manana', 'Aciertos_Tarde', 'Ganancia_Neta']].to_string(index=False))
-            self.logger.info("TOP 10 Dias con Mayor Perdida Neta:")
-            self.logger.info("\n" + top_10_peor[['Fecha', 'Aciertos_Manana', 'Aciertos_Tarde', 'Ganancia_Neta']].to_string(index=False))
-        else:
-            print("No hubo dias suficientes.")
-        return df_resultados
-
-    def mostrar_matriz_prediccion(self, matriz_prediccion):
-        self.logger.info("MATRIZ DE PREDICCION - TOP 20 POR HORA")
-        for hora, nums in sorted(matriz_prediccion.items()):
-            lines = [f"Hora {hora}:"]
-            for i, n in enumerate(nums[:25], 1):
-                animal = self.num_int_a_animal.get(n, "?")
-                lines.append(f"    {i:2d}. {n:2d} ({animal})")
-            self.logger.info("\n" + "\n".join(lines))
-
-    def prediccion_hoy_ensemble(self, datos, modelo=None, le_y=None, k=25):
-        df = datos.copy()
-        ultimo = df.iloc[-1]
-        ultimo_num = int(ultimo['Num_Int'])
-        trans_prob, trans_total = self._transiciones_markov(df)
-        prob_hora = self._frecuencias_hora(df, 'Hora')
-        numeric_candidates = ['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora', 'Prob_Trans_Markov',
-                              'Frecuencia_10', 'Sorteos_Desde_Aparicion',
-                              'Color_Previo', 'Paridad_Previo',
-                              'Prob_Cooc', 'Lift_Dia', 'Racha_Num', 'Mismo_Num_3', 'Media_5_N', 'Std_5_N',
-                              'Dif_Ciclica_N', 'Prob_Num_Hora', 'Gap_Num', 'Repite_Num',
-                              'Lag_2_Num', 'Lag_12_Num', 'Lag_24_Num',
-                              'Dif_Num_2',
-                              'Hora_Sin', 'Hora_Cos', 'Dia_Sin', 'Dia_Cos', 'Mes_Sin', 'Mes_Cos',
-                              'Freq_Dia_Num']
-        available_numeric = [f for f in numeric_candidates if f in df.columns]
-        all_nums = list(range(38))
-        horas_del_dia = sorted(df['Hora'].unique())
-        print("\n" + "=" * 74)
-        print("  PREDICCION COMBINADA PARA HOY (Ensemble)")
-        print("=" * 74)
-        print(f"  Ultimo sorteo: {ultimo_num:2d} ({self.num_int_a_animal.get(ultimo_num, '?')}) a las {ultimo['Hora']}")
-        print(f"  Modelos: Markov | Prob. Hora | ML {'SI' if modelo else 'NO'}")
-        print("=" * 74)
-        resultados = {}
-        ml_top10_por_hora = {}
-        if modelo is not None and le_y is not None and len(available_numeric) > 0:
-            for hora_24h in horas_del_dia:
-                try:
-                    df_hora = df[df['Hora'] == hora_24h].iloc[[-1]].copy()
-                    df_hora['Hora_Sorteo'] = hora_24h
-                    X_query = df_hora[available_numeric + ['Hora_Sorteo']]
-                    if not X_query.isnull().any().any():
-                        y_proba = modelo.predict_proba(X_query)[0]
-                        indices_top_k = np.argsort(y_proba)[::-1][:25]
-                        ml_top10_por_hora[hora_24h] = set(indices_top_k)
-                except Exception:
-                    pass
-        for hora_24h in horas_del_dia:
-            h_stripped = hora_24h.split(':')[0] + ':' + hora_24h.split(':')[1]
-            try:
-                hora_12h = datetime.strptime(h_stripped, '%H:%M').strftime('%I:%M %p').lstrip('0')
-            except Exception:
-                hora_12h = hora_24h
-            markov_scores = {}
-            if ultimo_num in trans_total and trans_total[ultimo_num] > 0:
-                for n in all_nums:
-                    p = trans_prob.get((ultimo_num, n), 0)
-                    if p > 0:
-                        markov_scores[n] = p
-            hourly_scores = prob_hora.get(hora_24h, {})
-            ml_scores = {}
-            ml_ok = hora_24h in ml_top10_por_hora
-            if ml_ok:
-                try:
-                    df_hora = df[df['Hora'] == hora_24h].iloc[[-1]].copy()
-                    df_hora['Hora_Sorteo'] = hora_24h
-                    X_query = df_hora[available_numeric + ['Hora_Sorteo']]
-                    if not X_query.isnull().any().any():
-                        y_proba = modelo.predict_proba(X_query)[0]
-                        for i, prob in enumerate(y_proba):
-                            n = i
-                            ml_scores[n] = prob * 100
-                except Exception:
-                    ml_ok = False
-            all_nums_set = set(list(markov_scores.keys()) + list(hourly_scores.keys()) + list(ml_scores.keys()))
-            if not all_nums_set:
-                all_nums_set = set(all_nums)
-            max_m = max(markov_scores.values()) if markov_scores else 1
-            max_h = max(hourly_scores.values()) if hourly_scores else 1
-            max_ml = max(ml_scores.values()) if ml_scores else 1
-            w_m, w_h, w_ml = (0.35, 0.35, 0.30) if ml_ok else (0.50, 0.50, 0)
-            ensemble_scores = []
-            ml_top10 = ml_top10_por_hora.get(hora_24h, set())
-            for n in all_nums_set:
-                m = markov_scores.get(n, 0)
-                h = hourly_scores.get(n, 0)
-                ml = ml_scores.get(n, 0)
-                m_norm = m / max_m if max_m > 0 else 0
-                h_norm = h / max_h if max_h > 0 else 0
-                ml_norm = ml / max_ml if max_ml > 0 else 0
-                models_cnt = (1 if m > 0 else 0) + (1 if h > 0 else 0) + (1 if n in ml_top10 else 0)
-                score = m_norm * w_m + h_norm * w_h + ml_norm * w_ml
-                if models_cnt >= 2 and ml_ok:
-                    score *= 1.15
-                ensemble_scores.append((n, score, m, h, ml, models_cnt))
-            ensemble_scores.sort(key=lambda x: x[1], reverse=True)
-            topk = ensemble_scores[:k]
-            resultados[hora_24h] = topk
-            print(f"\nHora {hora_12h}")
-            print(f"   {'#':<3} {'Num(Animal)':<14} {'Ensemble':<9} {'Markov':<7} {'Hist':<7} {'ML':<8} {'M':<3}")
-            print(f"   {'-'*53}")
-            for i, (n, ens, m, h, ml, mc) in enumerate(topk, 1):
-                ms = f"{m:.1f}%" if m > 0 else "-"
-                hs = f"{h:.1f}%" if h > 0 else "-"
-                mls = f"{ml:.1f}%" if ml > 0 else "-"
-                conf = "*" * mc if mc >= 2 else ""
-                animal = self.num_int_a_animal.get(n, "?")
-                print(f"   {i:<3} {n:2d}({animal:<10}) {ens*100:<9.1f} {ms:<7} {hs:<7} {mls:<8} {conf:<3}")
-        pred_matrix = {h: [a[0] for a in r] for h, r in resultados.items()}
-        return pred_matrix
-
-    def prediccion_completa_hoy(self, datos, modelo_rf=None, le_rf=None, modelo_xgb=None, le_xgb=None):
-        df = datos.copy()
-        if len(df) < 5:
-            print("Pocos datos")
-            return
-        ultimo = df.iloc[-1]
-        hora_actual = ultimo['Hora']
-        horas_del_dia = sorted(df['Hora'].unique())
-        if hora_actual in horas_del_dia:
-            idx = horas_del_dia.index(hora_actual)
-            if idx + 1 < len(horas_del_dia):
-                hora_target = horas_del_dia[idx + 1]
-            else:
-                print(f"Ya paso la ultima hora del dia ({hora_actual}). No hay mas sorteos hoy.")
-                return
-        else:
-            hora_target = horas_del_dia[0]
-        try:
-            target_12h = datetime.strptime(hora_target, '%H:%M:%S').strftime('%I:%M %p').lstrip('0')
-        except Exception:
-            target_12h = hora_target
-        print(f"\n{'='*94}")
-        print(f"  PREDICCION PARA LA SIGUIENTE HORA: {target_12h}")
-        print(f"  Ultimo resultado: {ultimo['Animal']} (#{int(ultimo['Numero']):02d}) a las {ultimo['Hora']}")
-        print(f"{'='*94}")
-        trans_prob, trans_total = self._transiciones_markov(df)
-        prob_hora = self._frecuencias_hora(df, 'Hora')
-        numeric_candidates = ['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora', 'Prob_Trans_Markov',
-                              'Frecuencia_10', 'Sorteos_Desde_Aparicion',
-                              'Color_Previo', 'Paridad_Previo',
-                              'Prob_Cooc', 'Lift_Dia', 'Racha_Num', 'Mismo_Num_3', 'Media_5_N', 'Std_5_N',
-                              'Dif_Ciclica_N', 'Prob_Num_Hora', 'Gap_Num', 'Repite_Num',
-                              'Lag_2_Num', 'Lag_12_Num', 'Lag_24_Num',
-                              'Dif_Num_2',
-                              'Hora_Sin', 'Hora_Cos', 'Dia_Sin', 'Dia_Cos', 'Mes_Sin', 'Mes_Cos',
-                              'Freq_Dia_Num']
-        available_numeric = [f for f in numeric_candidates if f in df.columns]
-        ultimo_num = int(ultimo['Num_Int'])
-        markov_scores = {}
-        if ultimo_num in trans_total:
-            for n in range(38):
-                p = trans_prob.get((ultimo_num, n), 0)
-                if p > 0: markov_scores[n] = p
-        markov_top = sorted(markov_scores, key=markov_scores.get, reverse=True)[:25]
-        hourly_scores = prob_hora.get(hora_target, {})
-        hourly_top = sorted(hourly_scores, key=hourly_scores.get, reverse=True)[:25]
-        rf_list = []
-        xgb_list = []
-        if modelo_rf and available_numeric:
-            try:
-                df_hora = df[df['Hora'] == hora_target].iloc[[-1]].copy()
-                df_hora['Hora_Sorteo'] = hora_target
-                X_q = df_hora[available_numeric + ['Hora_Sorteo']]
-                if not X_q.isnull().any().any():
-                    yp = modelo_rf.predict_proba(X_q)[0]
-                    rf_list = le_rf.inverse_transform(np.argsort(yp)[::-1][:25]).tolist()
-                    rf_scores = {a: yp[i]*100 for i, a in enumerate(le_rf.classes_)}
-            except Exception:
-                rf_scores = {}
-        else:
-            rf_scores = {}
-        if modelo_xgb and available_numeric:
-            try:
-                df_hora = df[df['Hora'] == hora_target].iloc[[-1]].copy()
-                df_hora['Hora_Sorteo'] = hora_target
-                X_q = df_hora[available_numeric + ['Hora_Sorteo']]
-                if not X_q.isnull().any().any():
-                    yp = modelo_xgb.predict_proba(X_q)[0]
-                    xgb_list = le_xgb.inverse_transform(np.argsort(yp)[::-1][:25]).tolist()
-                    xgb_scores = {a: yp[i]*100 for i, a in enumerate(le_xgb.classes_)}
-            except Exception:
-                xgb_scores = {}
-        else:
-            xgb_scores = {}
-        print(f"\n  {'#':<3} {'Markov':<18} {'Hist Hora':<18} {'RF':<20} {'XGB':<20}")
-        print(f"  {'-'*80}")
-        for i in range(20):
-            m = f"{markov_top[i]:<10} {markov_scores[markov_top[i]]:.1f}%" if i < len(markov_top) else "-"
-            h = f"{hourly_top[i]:<10} {hourly_scores[hourly_top[i]]:.1f}%" if i < len(hourly_top) else "-"
-            r = f"{rf_list[i]:<10} {rf_scores.get(rf_list[i],0):.1f}%" if i < len(rf_list) and rf_list[i] in rf_scores else rf_list[i] if i < len(rf_list) else "-"
-            x = f"{xgb_list[i]:<10} {xgb_scores.get(xgb_list[i],0):.1f}%" if i < len(xgb_list) and xgb_list[i] in xgb_scores else xgb_list[i] if i < len(xgb_list) else "-"
-            print(f"  {i+1:<3} {m:<22} {h:<22} {r:<24} {x:<24}")
-        all_animals = set(markov_top) | set(hourly_top) | set(rf_list) | set(xgb_list)
-        scored = []
-        for a in all_animals:
-            cnt = sum([1 for lst in [markov_top, hourly_top, rf_list, xgb_list] if a in lst])
-            score = 0
-            if a in markov_top: score += (20 - markov_top.index(a)) * markov_scores.get(a, 0)
-            if a in hourly_top: score += (20 - hourly_top.index(a)) * hourly_scores.get(a, 0)
-            if a in rf_list: score += (20 - rf_list.index(a)) * rf_scores.get(a, 0)
-            if a in xgb_list: score += (20 - xgb_list.index(a)) * xgb_scores.get(a, 0)
-            scored.append((a, cnt, score))
-        scored.sort(key=lambda x: (-x[1], -x[2]))
-        print(f"\n  >>> RESUMEN: Interseccion de Modelos para {target_12h} <<<")
-        print(f"  {'#':<3} {'Animal':<12} {'#Modelos':<9} {'Modelos':<12} {'Top en':<24}")
-        print(f"  {'-'*60}")
-        for i, (a, cnt, _) in enumerate(scored[:25], 1):
-            mods = []
-            pos = []
-            if a in markov_top: mods.append("M"); pos.append(f"M#{markov_top.index(a)+1}")
-            if a in hourly_top: mods.append("H"); pos.append(f"H#{hourly_top.index(a)+1}")
-            if a in rf_list: mods.append("RF"); pos.append(f"RF#{rf_list.index(a)+1}")
-            if a in xgb_list: mods.append("X"); pos.append(f"X#{xgb_list.index(a)+1}")
-            print(f"  {i:<3} {a:<12} {cnt}/4{'':<6} {','.join(mods):<12} {','.join(pos):<24}")
-        print(f"\n  Jugada recomendada: Top-3 con mayor consenso")
-        return None
-
-    def prediccion_modelo_simple(self, datos, animal, hora_str, modelo, le_y, nombre_modelo):
-        """Retorna top-25 [(num_int, animal_name, prob_pct)] dados animal, hora y modelo.
-        animal: nombre de animal o numero entero 0-37."""
-        d = datos.copy()
-        animal_resuelto = self._resolver_animal(animal)
-        num = self.animal_a_num_int.get(animal_resuelto)
-        if num is None:
-            return []
-        d.iloc[-1, d.columns.get_loc('Num_Int')] = num
-        d.iloc[-1, d.columns.get_loc('Numero')] = num
-        d.iloc[-1, d.columns.get_loc('Animal')] = animal
-        d2 = self.agregar_caracteristicas_avanzadas(d)
-        numeric_candidates = ['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora', 'Prob_Trans_Markov',
-                              'Frecuencia_10', 'Sorteos_Desde_Aparicion',
-                              'Color_Previo', 'Paridad_Previo',
-                              'Prob_Cooc', 'Lift_Dia', 'Racha_Num', 'Mismo_Num_3', 'Media_5_N', 'Std_5_N',
-                              'Dif_Ciclica_N', 'Prob_Num_Hora', 'Gap_Num', 'Repite_Num',
-                              'Lag_2_Num', 'Lag_12_Num', 'Lag_24_Num',
-                              'Dif_Num_2',
-                              'Hora_Sin', 'Hora_Cos', 'Dia_Sin', 'Dia_Cos', 'Mes_Sin', 'Mes_Cos',
-                              'Freq_Dia_Num']
-        available_numeric = [f for f in numeric_candidates if f in d2.columns]
-        df_hora = d2[d2['Hora'] == hora_str].iloc[[-1]].copy()
-        if df_hora.empty:
-            return []
-        df_hora['Hora_Sorteo'] = hora_str
-        X = df_hora[available_numeric + ['Hora_Sorteo']]
-        if X.isnull().any().any():
-            return []
-        yp = modelo.predict_proba(X)[0]
-        top_idx = np.argsort(yp)[::-1][:25]
-        top_nums = le_y.inverse_transform(top_idx)
-        result = []
-        for idx, n in zip(top_idx, top_nums):
-            n_int = int(n)
-            a = self.num_int_a_animal.get(n_int, '?')
-            result.append((n_int, a, yp[idx] * 100))
-        return result
-
-    def imprimir_prediccion_modelo(self, datos, animal, hora_str, modelo, le_y, nombre_modelo):
-        """Imprime top-25 de un modelo (RF o XGB) para animal y hora dados."""
-        items = self.prediccion_modelo_simple(datos, animal, hora_str, modelo, le_y, nombre_modelo)
-        if not items:
-            print(f"  No se pudo generar prediccion {nombre_modelo} para {animal}")
-            return
-        try:
-            hora_12h = datetime.strptime(hora_str, '%H:%M:%S').strftime('%I:%M %p').lstrip('0')
-        except Exception:
-            hora_12h = hora_str
-        print(f"\n{'='*60}")
-        print(f"  PREDICCION {nombre_modelo}: {animal} -> {hora_12h}")
-        print(f"{'='*60}")
-        print(f"  {'#':>3} {'Num(Animal)':<18} {'Prob':>6}")
-        print(f"  {'-'*30}")
-        for i, (n, a, p) in enumerate(items, 1):
-            print(f"  {i:3d} {str(n):>2} ({a:<14}) {p:>5.1f}%")
-        print(f"{'='*60}\n")
-
-    def evaluar_predicciones_historicas(self, datos, modelo_rf=None, le_rf=None, modelo_xgb=None, le_xgb=None, n_ultimos=500):
-        df = datos.copy()
-        if len(df) < 10:
-            print("Pocos datos")
-            return
-        n_eval = min(n_ultimos, len(df) - 5)
-        df_eval = df.tail(n_eval).reset_index(drop=True)
-        if 'Hora_Sorteo' not in df_eval.columns:
-            df_eval['Hora_Sorteo'] = df_eval['Hora'].astype(str).str.strip().str.zfill(8)
-        numeric_candidates = ['Posicion_Previo', 'Diferencia_Ciclica', 'Prob_Hist_Hora', 'Prob_Trans_Markov',
-                              'Frecuencia_10', 'Sorteos_Desde_Aparicion',
-                              'Color_Previo', 'Paridad_Previo',
-                              'Prob_Cooc', 'Lift_Dia', 'Racha_Num', 'Mismo_Num_3', 'Media_5_N', 'Std_5_N',
-                              'Dif_Ciclica_N', 'Prob_Num_Hora', 'Gap_Num', 'Repite_Num',
-                              'Lag_2_Num', 'Lag_12_Num', 'Lag_24_Num',
-                              'Dif_Num_2',
-                              'Hora_Sin', 'Hora_Cos', 'Dia_Sin', 'Dia_Cos', 'Mes_Sin', 'Mes_Cos',
-                              'Freq_Dia_Num']
-        available_numeric = [f for f in numeric_candidates if f in df_eval.columns]
-        trans_prob, trans_total = self._transiciones_markov(df)
-        d_prep = self.preparar_datos_markov(df)
-        _, _, trans_h, total_h = self.construir_matrices_markov(d_prep, incluir_trasnocho=False)
-        freq_hora = self._frecuencias_hora(df, 'Solo_hora')
-        global_freq = df['Num_Int'].value_counts(normalize=True).mul(100)
-        global_top25 = set(global_freq.head(25).index)
-        resultados = []
-        rf_count = 0
-        xgb_count = 0
-        numeros_validos = list(range(38))
-        for i in range(4, len(df_eval) - 1):
-            if i + 1 >= len(df_eval):
-                break
-            if df_eval.iloc[i]['Fecha'] != df_eval.iloc[i + 1]['Fecha']:
-                continue
-            prev_state = df_eval.iloc[i]
-            actual = df_eval.iloc[i + 1]
-            num_real = actual['Num_Int']
-            hora_real = actual['Solo_hora']
-            fecha = actual['Fecha']
-            markov_scores = {}
-            ultimo_num = prev_state['Num_Int']
-            if ultimo_num in trans_total and trans_total[ultimo_num] > 0:
-                for n in numeros_validos:
-                    p = trans_prob.get((ultimo_num, n), 0)
-                    if p > 0:
-                        markov_scores[n] = p
-            markov_top = sorted(markov_scores, key=markov_scores.get, reverse=True)[:25]
-            markov_rank = markov_top.index(num_real) + 1 if num_real in markov_top else None
-            markov_full = sorted(markov_scores, key=markov_scores.get, reverse=True)
-            markov_all_rank = markov_full.index(num_real) + 1 if num_real in markov_full else None
-            hourly_scores = {}
-            if hora_real in freq_hora:
-                for n, p in freq_hora[hora_real].items():
-                    hourly_scores[n] = p
-            hourly_top = sorted(hourly_scores, key=hourly_scores.get, reverse=True)[:25]
-            hourly_rank = hourly_top.index(num_real) + 1 if num_real in hourly_top else None
-            hourly_full = sorted(hourly_scores, key=hourly_scores.get, reverse=True)
-            hourly_all_rank = hourly_full.index(num_real) + 1 if num_real in hourly_full else None
-            combined_mh_scores = {}
-            for n in markov_scores:
-                hp = hourly_scores.get(n, 0)
-                combined_mh_scores[n] = markov_scores[n] + hp
-            combined_mh_top = sorted(combined_mh_scores, key=combined_mh_scores.get, reverse=True)[:25]
-            combined_mh_rank = combined_mh_top.index(num_real) + 1 if num_real in combined_mh_top else None
-            hp_h = prev_state['Hora']
-            hn_h = actual['Hora']
-            pareja_h = (hp_h, hn_h)
-            markov_hora_scores = {}
-            if pareja_h in trans_h and ultimo_num in total_h.get(pareja_h, {}):
-                tot_hh = total_h[pareja_h][ultimo_num]
-                if tot_hh > 0:
-                    markov_hora_scores = {n2: cnt / tot_hh * 100 for n2, cnt in trans_h[pareja_h][ultimo_num].items()}
-            # Fill to 25 with global Markov probabilities (by highest prob, not numeric order)
-            if len(markov_hora_scores) < 25 and ultimo_num in trans_total and trans_total[ultimo_num] > 0:
-                candidates = [(n2, trans_prob.get((ultimo_num, n2), 0)) for n2 in range(38)
-                              if n2 not in markov_hora_scores and trans_prob.get((ultimo_num, n2), 0) > 0]
-                candidates.sort(key=lambda x: x[1], reverse=True)
-                for n2, p in candidates:
-                    markov_hora_scores[n2] = p
-                    if len(markov_hora_scores) >= 25:
-                        break
-            if len(markov_hora_scores) < 25:
-                for n2, pct in global_freq.items():
-                    if n2 not in markov_hora_scores:
-                        markov_hora_scores[n2] = pct
-                        if len(markov_hora_scores) >= 25:
-                            break
-            markov_hora_top = sorted(markov_hora_scores, key=markov_hora_scores.get, reverse=True)[:25]
-            markov_hora_rank = markov_hora_top.index(num_real) + 1 if num_real in markov_hora_top else None
-            m_hh = total_h.get(pareja_h, {}).get(ultimo_num, 0)
-            w_hh = min(0.9, max(0.1, m_hh / 50))
-            todos_hh = set(markov_scores) | set(markov_hora_scores)
-            global_hora_scores = {}
-            for n2 in todos_hh:
-                global_hora_scores[n2] = markov_scores.get(n2, 0) * (1 - w_hh) + markov_hora_scores.get(n2, 0) * w_hh
-            global_hora_top = sorted(global_hora_scores, key=global_hora_scores.get, reverse=True)[:25]
-            global_hora_rank = global_hora_top.index(num_real) + 1 if num_real in global_hora_top else None
-            rf_top = []
-            rf_rank = None
-            rf_all_rank = None
-            if modelo_rf is not None and le_rf is not None and len(available_numeric) > 0:
-                try:
-                    X_dict = prev_state[available_numeric + ['Hora_Sorteo']].to_dict()
-                    X = pd.DataFrame([X_dict])
-                    if not X.isnull().any().any():
-                        rf_count += 1
-                        y_proba = modelo_rf.predict_proba(X)[0]
-                        indices = np.argsort(y_proba)[::-1]
-                        rf_top = le_rf.inverse_transform(indices[:25]).tolist()
-                        rf_all = le_rf.inverse_transform(indices).tolist()
-                        rf_rank = rf_top.index(num_real) + 1 if num_real in rf_top else None
-                        rf_all_rank = rf_all.index(num_real) + 1 if num_real in rf_all else None
-                except Exception:
-                    pass
-            xgb_top = []
-            xgb_rank = None
-            xgb_all_rank = None
-            if modelo_xgb is not None and le_xgb is not None and len(available_numeric) > 0:
-                try:
-                    X_dict = prev_state[available_numeric + ['Hora_Sorteo']].to_dict()
-                    X = pd.DataFrame([X_dict])
-                    if not X.isnull().any().any():
-                        xgb_count += 1
-                        y_proba = modelo_xgb.predict_proba(X)[0]
-                        indices = np.argsort(y_proba)[::-1]
-                        xgb_top = le_xgb.inverse_transform(indices[:25]).tolist()
-                        xgb_all = le_xgb.inverse_transform(indices).tolist()
-                        xgb_rank = xgb_top.index(num_real) + 1 if num_real in xgb_top else None
-                        xgb_all_rank = xgb_all.index(num_real) + 1 if num_real in xgb_all else None
-                except Exception:
-                    pass
-            combined_rf_xgb_scores = {}
-            if rf_top and xgb_top:
-                rf_set = set(rf_top)
-                xgb_set = set(xgb_top)
-                for n in set(rf_top + xgb_top):
-                    score = 0
-                    if n in rf_top:
-                        score += 20 - rf_top.index(n)
-                    if n in xgb_top:
-                        score += 20 - xgb_top.index(n)
-                    combined_rf_xgb_scores[n] = score
-                combined_rf_xgb_top = sorted(combined_rf_xgb_scores, key=combined_rf_xgb_scores.get, reverse=True)[:25]
-                combined_rf_xgb_rank = combined_rf_xgb_top.index(num_real) + 1 if num_real in combined_rf_xgb_top else None
-            else:
-                combined_rf_xgb_top = []
-                combined_rf_xgb_rank = None
-            global_hit = num_real in global_top25
-            top1 = xgb_top[0] if xgb_top else rf_top[0] if rf_top else combined_mh_top[0] if combined_mh_top else markov_top[0] if markov_top else hourly_top[0] if hourly_top else "?"
-            acertado = (xgb_top and num_real in xgb_top) or (rf_top and num_real in rf_top) or (combined_mh_top and num_real in combined_mh_top) or (markov_top and num_real in markov_top) or (hourly_top and num_real in hourly_top)
-            resultados.append({
-                'fecha': fecha, 'hora': hora_real, 'real': num_real,
-                'predicho': top1, 'acertado': acertado,
-                'markov_rank': markov_rank, 'markov_all_rank': markov_all_rank,
-                'hourly_rank': hourly_rank, 'hourly_all_rank': hourly_all_rank,
-                'combined_mh_rank': combined_mh_rank,
-                'markov_hora_rank': markov_hora_rank,
-                'global_hora_rank': global_hora_rank,
-                'rf_rank': rf_rank, 'rf_all_rank': rf_all_rank,
-                'xgb_rank': xgb_rank, 'xgb_all_rank': xgb_all_rank,
-                'combined_rf_xgb_rank': combined_rf_xgb_rank,
-                'global_hit': global_hit,
-            })
-        print(f"\n{'='*90}")
-        print(f"  EVALUACION AUTOMATICA: Prediccion vs Realidad")
-        print(f"  Ultimos {len(resultados)} sorteos analizados")
-        print(f"{'='*90}")
-        print(f"{'Fecha':<12} {'Hora':<6} {'Predicho':<13} {'Real':<13} {'Hit':<4} {'Rk-M':<5} {'Rk-MkH':<7} {'Rk-GxH':<7} {'Rk-H':<5} {'Rk-C(M+H)':<10} {'Rk-RF':<6} {'Rk-XGB':<7} {'C(R+X)':<7}")
-        print(f"{'-'*107}")
-        for r in resultados[-20:]:
-            ac = "OK" if r['acertado'] else "NO"
-            rk_m = str(r['markov_rank']) if r['markov_rank'] else "-"
-            rk_h = str(r['hourly_rank']) if r['hourly_rank'] else "-"
-            rk_c = str(r['combined_mh_rank']) if r['combined_mh_rank'] else "-"
-            rk_rf = str(r['rf_rank']) if r['rf_rank'] else "-"
-            rk_x = str(r['xgb_rank']) if r['xgb_rank'] else "-"
-            rk_crx = str(r['combined_rf_xgb_rank']) if r['combined_rf_xgb_rank'] else "-"
-            rk_mkh = str(r['markov_hora_rank']) if r['markov_hora_rank'] else "-"
-            rk_gxh = str(r['global_hora_rank']) if r['global_hora_rank'] else "-"
-            pred_str = f"{r['predicho']:2d}({self.num_int_a_animal.get(r['predicho'], '?'):<10})" if isinstance(r['predicho'], int) else str(r['predicho'])
-            real_str = f"{r['real']:2d}({self.num_int_a_animal.get(r['real'], '?'):<10})" if isinstance(r['real'], int) else str(r['real'])
-            print(f"{str(r['fecha']):<12} {r['hora']:<6} {pred_str:<13} {real_str:<13} {ac:<4} {rk_m:<5} {rk_mkh:<7} {rk_gxh:<7} {rk_h:<5} {rk_c:<10} {rk_rf:<6} {rk_x:<7} {rk_crx:<7}")
-        total = len(resultados)
-        if total > 0:
-            markov_hits = sum(1 for r in resultados if r['markov_rank'] is not None)
-            hourly_hits = sum(1 for r in resultados if r['hourly_rank'] is not None)
-            combined_mh_hits = sum(1 for r in resultados if r['combined_mh_rank'] is not None)
-            rf_hits = sum(1 for r in resultados if r['rf_rank'] is not None)
-            xgb_hits = sum(1 for r in resultados if r['xgb_rank'] is not None)
-            combined_rx_hits = sum(1 for r in resultados if r['combined_rf_xgb_rank'] is not None)
-            markov_hora_hits = sum(1 for r in resultados if r['markov_hora_rank'] is not None)
-            global_hora_hits = sum(1 for r in resultados if r['global_hora_rank'] is not None)
-            print(f"\nPRECISION TOP-25 por modelo:")
-            print(f"  Markov (M):              {markov_hits}/{total} = {markov_hits/total*100:.1f}%")
-            print(f"  Markov x Hora (MkH):     {markov_hora_hits}/{total} = {markov_hora_hits/total*100:.1f}%")
-            print(f"  Global x Hora (GxH):     {global_hora_hits}/{total} = {global_hora_hits/total*100:.1f}%")
-            print(f"  Hist. Hora (H):          {hourly_hits}/{total} = {hourly_hits/total*100:.1f}%")
-            print(f"  M + H:                   {combined_mh_hits}/{total} = {combined_mh_hits/total*100:.1f}%")
-            if rf_count > 0:
-                print(f"  Random Forest:           {rf_hits}/{rf_count} = {rf_hits/rf_count*100:.1f}%")
-            if xgb_count > 0:
-                print(f"  XGBoost:                 {xgb_hits}/{xgb_count} = {xgb_hits/xgb_count*100:.1f}%")
-            if rf_count > 0 and xgb_count > 0:
-                print(f"  RF + XGB:                {combined_rx_hits}/{total} = {combined_rx_hits/total*100:.1f}%")
-            global_hits = sum(1 for r in resultados if r['global_hit'])
-            print(f"  Global Top-25:           {global_hits}/{total} = {global_hits/total*100:.1f}%")
-        HORA_ORDER = ['08:00 AM','09:00 AM','10:00 AM','11:00 AM','12:00 PM','01:00 PM',
-                      '02:00 PM','03:00 PM','04:00 PM','05:00 PM','06:00 PM','07:00 PM']
-        MODEL_RANK_MAP = {'Markov': 'markov_rank', 'MkHora': 'markov_hora_rank', 'GxHora': 'global_hora_rank',
-                          'Hora': 'hourly_rank', 'M+H': 'combined_mh_rank',
-                          'RF': 'rf_rank', 'XGB': 'xgb_rank', 'RF+XGB': 'combined_rf_xgb_rank',
-                          'Global': 'global_hit'}
-        visible_models = ['Markov', 'MkHora', 'GxHora', 'Hora', 'M+H', 'Global']
-        if rf_count > 0:
-            visible_models.append('RF')
-        if xgb_count > 0:
-            visible_models.append('XGB')
-        if rf_count > 0 and xgb_count > 0:
-            visible_models.append('RF+XGB')
-        def _fmt(pct):
-            return f"{pct:.1f}%" if pct > 50 else "——"
-        print(f"\n{'='*90}")
-        print(f"  ACIERTOS TOP-25 POR HORA")
-        print(f"{'='*90}")
-        header = f"{'Hora':<10}" + "".join(f"{m:<10}" for m in visible_models) + f"{'Sorteos':<8}"
-        print(header)
-        print(f"{'-'*len(header)}")
-        for h in HORA_ORDER:
-            sub = [r for r in resultados if r['hora'] == h]
-            if not sub:
-                continue
-            n = len(sub)
-            cells = [f"{h[:5]:<10}"]
-            for m in visible_models:
-                rank_key = MODEL_RANK_MAP[m]
-                if m == 'Global':
-                    hits = sum(1 for r in sub if r['global_hit'])
-                else:
-                    hits = sum(1 for r in sub if r[rank_key] is not None)
-                cells.append(f"{_fmt(hits/n*100):<10}")
-            cells.append(f"{n:<8}")
-            print("".join(cells))
-        print(f"{'='*90}\n")
-        return resultados
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.lightgbm_optimizado(datos)
 
     def _add_markov_hora_hit(self, df, i, prev_state, actual, num_real, trans_h, total_h, trans_prob=None, trans_total=None):
         hp = prev_state['Hora']
@@ -1486,8 +458,7 @@ class Loteria:
     def prediccion_markov_dia_semana(self, datos, top_k=38, animal=None, hora=None, incluir_trasnocho=False):
         df = datos.copy()
         if len(df) < 10:
-            print("Pocos datos")
-            return
+            return {'top': [], 'por_hora': {}, 'dia': '', 'ultimo': {}}
         matrices = self.get_matriz_markov_por_dia(df)
         from datetime import timedelta
         fechas = pd.to_datetime(df['Fecha'].astype(str))
@@ -1497,8 +468,7 @@ class Loteria:
             animal_resuelto = self._resolver_animal(animal)
             ultimo_num = self.animal_a_num_int.get(animal_resuelto)
             if ultimo_num is None:
-                print(f"\n  Animal '{animal}' no valido")
-                return
+                return {'top': [], 'por_hora': {}, 'dia': '', 'ultimo': {}}
             num_animal = animal_resuelto
             if hora is None:
                 hora_str = "desconocida"
@@ -1507,45 +477,80 @@ class Loteria:
                 hora_str = hora
                 dt_h = pd.to_datetime(hora_str, format="%I:%M %p")
                 solo_hora = dt_h.strftime("%H:%M:%S")
-                # Detect trasnocho: 7PM -> 8AM next day
                 if incluir_trasnocho and solo_hora == '19:00:00':
                     dia_hoy = (ultima_fecha + timedelta(days=1)).strftime('%A')
-                    print(f"  (trasnocho: 7PM -> 8AM del dia siguiente)")
                 else:
                     dia_hoy = ultima_fecha.strftime('%A')
-            print(f"\n{'='*70}")
-            print(f"  PREDICCION MARKOV POR DIA DE SEMANA")
-            print(f"  Dia: {dia_hoy} | Animal: {num_animal} (#{ultimo_num}) | Hora: {hora_str}")
-            print(f"{'='*70}")
+            ultimo_fecha_str = ultima_fecha.strftime('%Y-%m-%d')
+            ultimo_hora = hora_str
         else:
             ultimo = df.iloc[-1]
             dia_hoy = ultima_fecha.strftime('%A')
-            print(f"\n{'='*70}")
-            print(f"  PREDICCION MARKOV POR DIA DE SEMANA")
-            print(f"  Dia: {dia_hoy} | Ultimo sorteo: {ultimo['Solo_hora']} - {ultimo['Animal']} (#{ultimo['Num_Int']})")
-            print(f"{'='*70}")
             ultimo_num = int(ultimo['Num_Int'])
+            num_animal = self.num_int_a_animal.get(ultimo_num, '?')
+            hora_str = ultimo['Solo_hora'] if 'Solo_hora' in ultimo else 'desconocida'
+            ultimo_fecha_str = str(ultimo['Fecha'])
+            ultimo_hora = hora_str
+
         if dia_hoy not in matrices:
-            print(f"\n  No hay datos historicos para {dia_hoy}")
-            return
+            return {'top': [], 'por_hora': {}, 'dia': dia_hoy, 'ultimo': {
+                'fecha': pd.to_datetime(ultimo_fecha_str).strftime('%d/%m/%Y'),
+                'hora': ultimo_hora,
+                'num': ultimo_num,
+                'animal': num_animal
+            }}
+
         trans_prob, trans_total = matrices[dia_hoy]
+
+        # Helper para generar top 38 para una hora dada usando la matriz del día
+        def _top_para_hora(hora_24h, scores_dict):
+            """Genera lista de 38 items con rank, num, animal, score para una hora."""
+            items = []
+            for n, score in sorted(scores_dict.items(), key=lambda x: -x[1]):
+                items.append({'rank': len(items)+1, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(score, 2)})
+            return items[:38]
+
+        # top principal (sin hora específica, solo matriz del día)
         scores = {}
         if ultimo_num in trans_total and trans_total[ultimo_num] > 0:
             for n in range(38):
                 p = trans_prob.get((ultimo_num, n), 0)
                 if p > 0:
                     scores[n] = p
-        if not scores:
-            print(f"\n  No hay transiciones registradas para el numero {ultimo_num} en {dia_hoy}")
-            return
-        top = sorted(scores, key=scores.get, reverse=True)[:top_k]
-        print(f"\n  {'#':<3} {'Num':<6} {'Animal':<16} {'Prob':<8}")
-        print(f"  {'-'*35}")
-        for i, n in enumerate(top, 1):
-            nom = self.num_int_a_animal.get(n, '?')
-            print(f"  {i:<3} {n:<6} {nom:<16} {scores[n]:<8.2f}%")
-        print(f"\n{'='*70}\n")
-        return top
+        top_items = []
+        for i, (n, score) in enumerate(sorted(scores.items(), key=lambda x: -x[1])[:top_k], 1):
+            top_items.append({'rank': i, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(score, 2)})
+
+        # por_hora: 12 horas usando la misma matriz del día + frecuencias horarias
+        horas_orden = ["08:00 AM", "09:00 AM", "10:00 AM", "11:00 AM",
+                       "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM",
+                       "04:00 PM", "05:00 PM", "06:00 PM", "07:00 PM"]
+        hora_freq = self._frecuencias_hora(df, 'Solo_hora')
+        por_hora = {}
+        for hora in horas_orden:
+            h_scores = {}
+            if ultimo_num in trans_total and trans_total[ultimo_num] > 0:
+                for n in range(38):
+                    mp = trans_prob.get((ultimo_num, n), 0)
+                    hp = hora_freq.get(hora, {}).get(n, 0)
+                    if mp > 0 or hp > 0:
+                        h_scores[n] = mp + hp
+            items = []
+            for i, (n, score) in enumerate(sorted(h_scores.items(), key=lambda x: -x[1])[:38], 1):
+                items.append({'rank': i, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(score, 2)})
+            por_hora[hora] = items
+
+        return {
+            'top': top_items,
+            'por_hora': por_hora,
+            'dia': dia_hoy,
+            'ultimo': {
+                'fecha': pd.to_datetime(ultimo_fecha_str).strftime('%d/%m/%Y'),
+                'hora': ultimo_hora,
+                'num': ultimo_num,
+                'animal': num_animal
+            }
+        }
 
     def evaluar_markov_dia_semana(self, datos, top_k=38):
         df = datos.copy()
@@ -1580,6 +585,69 @@ class Loteria:
         dfc['Dia_Semana'] = pd.to_datetime(dfc['Fecha'].astype(str)).dt.day_name()
         return {d: set(g['Num_Int'].unique()) for d, g in dfc.groupby('Dia_Semana')}
 
+    def generar_prediccion_gxhora(self, datos, top_k=25):
+        """Genera prediccion GxHora en estructura {top, por_hora, ultimo}."""
+        df = datos.copy()
+        if len(df) < 10:
+            return {'top': [], 'por_hora': {}, 'ultimo': {}}
+        trans_prob, trans_total = self._transiciones_markov(df)
+        d_prep = self.preparar_datos_markov(df)
+        _, _, trans_h, total_h = self.construir_matrices_markov(d_prep, incluir_trasnocho=False)
+        ultimo = df.iloc[-1]
+        ultimo_num = int(ultimo['Num_Int'])
+        ultimo_animal = self.num_int_a_animal.get(ultimo_num, '?')
+        ultimo_hora = self._norm_hora(ultimo['Solo_hora']) if 'Solo_hora' in ultimo else None
+        ultimo_fecha = pd.to_datetime(ultimo['Fecha']).strftime('%d/%m/%Y') if 'Fecha' in ultimo else ''
+        hp = ultimo['Hora']
+        hn = None
+        for o, d in self.get_parejas_horarias():
+            if o == ultimo['Solo_hora']:
+                hn = d
+                break
+        mk_scores = {}
+        if ultimo_num in trans_total and trans_total[ultimo_num] > 0:
+            for n in range(38):
+                p = trans_prob.get((ultimo_num, n), 0)
+                if p > 0:
+                    mk_scores[n] = p
+        mh_scores = {}
+        if hn is not None:
+            pareja_h = (hp, hn)
+            if pareja_h in trans_h and ultimo_num in total_h.get(pareja_h, {}):
+                tot = total_h[pareja_h][ultimo_num]
+                if tot > 0:
+                    for n2, cnt in trans_h[pareja_h][ultimo_num].items():
+                        mh_scores[n2] = cnt / tot * 100
+            if len(mh_scores) < 38 and ultimo_num in trans_total and trans_total[ultimo_num] > 0:
+                candidates = [(n2, trans_prob.get((ultimo_num, n2), 0)) for n2 in range(38)
+                              if n2 not in mh_scores and trans_prob.get((ultimo_num, n2), 0) > 0]
+                candidates.sort(key=lambda x: x[1], reverse=True)
+                for n2, p in candidates:
+                    mh_scores[n2] = p
+                    if len(mh_scores) >= 38:
+                        break
+        if len(mh_scores) < 38:
+            gf = df['Num_Int'].value_counts(normalize=True).mul(100)
+            for n2, pct in gf.items():
+                if n2 not in mh_scores:
+                    mh_scores[n2] = pct
+                    if len(mh_scores) >= 38:
+                        break
+        m_hh = total_h.get((hp, hn), {}).get(ultimo_num, 0) if hn is not None else 0
+        w_hh = min(0.9, max(0.1, m_hh / 50)) if hn is not None else 0.5
+        todos = set(mk_scores) | set(mh_scores)
+        gxh = {}
+        for n2 in todos:
+            gxh[n2] = mk_scores.get(n2, 0) * (1 - w_hh) + mh_scores.get(n2, 0) * w_hh
+        top_items = []
+        for i, n in enumerate(sorted(gxh, key=gxh.get, reverse=True)[:top_k], 1):
+            top_items.append({'rank': i, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(gxh.get(n, 0), 2)})
+        return {
+            'top': top_items,
+            'por_hora': {},
+            'ultimo': {'fecha': ultimo_fecha, 'hora': ultimo_hora, 'num': ultimo_num, 'animal': ultimo_animal}
+        }
+
     def prediccion_gxhora_filtro_dia(self, datos, top_k=38):
         """Predice con GxHora filtrando solo numeros que han salido en el dia actual."""
         df = datos.copy()
@@ -1599,9 +667,6 @@ class Loteria:
         print(f"  Dia: {DIA_NOMBRE.get(dia, dia)} | Candidatos: {len(candidatos)}/38")
         print(f"  Ultimo: {ultimo['Solo_hora']} - {ultimo['Animal']} (#{ultimo['Num_Int']})")
         print(f"{'='*70}")
-        scores = {}
-        for n in candidatos:
-            scores[n] = 0
         ultimo_num = int(ultimo['Num_Int'])
         hp = ultimo['Hora']
         hn = None
@@ -1920,19 +985,26 @@ class Loteria:
 
     def evaluar_markov_global(self, datos, top_k=38):
         df = datos.copy()
-        if len(df) < 10: print("Pocos datos"); return
-        trans_prob, trans_total = self._transiciones_markov(df)
+        if len(df) < 10:
+            print("Pocos datos")
+            return
         hits, horas, dias = [], [], []
         for i in range(1, len(df)):
-            if df.iloc[i-1]['Fecha'] != df.iloc[i]['Fecha']: continue
-            prev, act = df.iloc[i-1], df.iloc[i]
+            if df.iloc[i - 1]['Fecha'] != df.iloc[i]['Fecha']:
+                continue
+            df_train = df.iloc[:i].copy()
+            if len(df_train) < 2:
+                continue
+            trans_prob, trans_total = self._transiciones_markov(df_train)
+            prev, act = df.iloc[i - 1], df.iloc[i]
             num_real = act['Num_Int']
             ul = int(prev['Num_Int'])
             scores = {}
             if ul in trans_total and trans_total[ul] > 0:
                 for n in range(38):
                     p = trans_prob.get((ul, n), 0)
-                    if p > 0: scores[n] = p
+                    if p > 0:
+                        scores[n] = p
             top = sorted(scores, key=scores.get, reverse=True)[:top_k]
             hits.append(num_real in top)
             horas.append(act['Solo_hora'])
@@ -1942,11 +1014,17 @@ class Loteria:
 
     def evaluar_frecuencia_hora(self, datos, top_k=38):
         df = datos.copy()
-        if len(df) < 10: print("Pocos datos"); return
-        freq_hora = self._frecuencias_hora(df, 'Solo_hora')
+        if len(df) < 10:
+            print("Pocos datos")
+            return
         hits, horas, dias = [], [], []
         for i in range(1, len(df)):
-            if df.iloc[i-1]['Fecha'] != df.iloc[i]['Fecha']: continue
+            if df.iloc[i - 1]['Fecha'] != df.iloc[i]['Fecha']:
+                continue
+            df_train = df.iloc[:i].copy()
+            if len(df_train) < 2:
+                continue
+            freq_hora = self._frecuencias_hora(df_train, 'Solo_hora')
             act = df.iloc[i]
             num_real = act['Num_Int']
             hora_real = act['Solo_hora']
@@ -1963,16 +1041,22 @@ class Loteria:
 
     def evaluar_markov_hora(self, datos, top_k=38):
         df = datos.copy()
-        if len(df) < 10: print("Pocos datos"); return
-        trans_prob, trans_total = self._transiciones_markov(df)
-        d_prep = self.preparar_datos_markov(df)
-        _, _, trans_h, total_h = self.construir_matrices_markov(d_prep, incluir_trasnocho=False)
+        if len(df) < 10:
+            print("Pocos datos")
+            return
         hits, horas, dias = [], [], []
         for i in range(1, len(df)):
-            if df.iloc[i-1]['Fecha'] != df.iloc[i]['Fecha']: continue
-            prev, act = df.iloc[i-1], df.iloc[i]
+            if df.iloc[i - 1]['Fecha'] != df.iloc[i]['Fecha']:
+                continue
+            df_train = df.iloc[:i].copy()
+            if len(df_train) < 2:
+                continue
+            trans_prob, trans_total = self._transiciones_markov(df_train)
+            d_prep = self.preparar_datos_markov(df_train)
+            _, _, trans_h, total_h = self.construir_matrices_markov(d_prep, incluir_trasnocho=False)
+            prev, act = df.iloc[i - 1], df.iloc[i]
             num_real = act['Num_Int']
-            hit = self._add_markov_hora_hit(df, i, prev, act, num_real, trans_h, total_h, trans_prob, trans_total)
+            hit = self._add_markov_hora_hit(df_train, i, prev, act, num_real, trans_h, total_h, trans_prob, trans_total)
             hits.append(hit)
             horas.append(act['Solo_hora'])
             dias.append(pd.to_datetime(act['Fecha']).strftime('%A'))
@@ -1981,16 +1065,22 @@ class Loteria:
 
     def evaluar_gxhora(self, datos, top_k=38):
         df = datos.copy()
-        if len(df) < 10: print("Pocos datos"); return
-        trans_prob, trans_total = self._transiciones_markov(df)
-        d_prep = self.preparar_datos_markov(df)
-        _, _, trans_h, total_h = self.construir_matrices_markov(d_prep, incluir_trasnocho=False)
+        if len(df) < 10:
+            print("Pocos datos")
+            return
         hits, horas, dias = [], [], []
         for i in range(1, len(df)):
-            if df.iloc[i-1]['Fecha'] != df.iloc[i]['Fecha']: continue
-            prev, act = df.iloc[i-1], df.iloc[i]
+            if df.iloc[i - 1]['Fecha'] != df.iloc[i]['Fecha']:
+                continue
+            df_train = df.iloc[:i].copy()
+            if len(df_train) < 2:
+                continue
+            trans_prob, trans_total = self._transiciones_markov(df_train)
+            d_prep = self.preparar_datos_markov(df_train)
+            _, _, trans_h, total_h = self.construir_matrices_markov(d_prep, incluir_trasnocho=False)
+            prev, act = df.iloc[i - 1], df.iloc[i]
             num_real = act['Num_Int']
-            hit = self._eval_gxhora_hit(prev, act, num_real, trans_prob, trans_total, trans_h, total_h, df, top_k=top_k)
+            hit = self._eval_gxhora_hit(prev, act, num_real, trans_prob, trans_total, trans_h, total_h, df_train, top_k=top_k)
             hits.append(hit)
             horas.append(act['Solo_hora'])
             dias.append(pd.to_datetime(act['Fecha']).strftime('%A'))
@@ -2287,6 +1377,13 @@ class Loteria:
         print(f"\n  Global: {df_res['gxh'].mean()*100:.1f}%")
         print(f"\n{'='*60}\n")
         return df_res
+
+    def matriz_fallos_gxhora_por_dia(self, datos, top_k=38):
+        """Matriz de fallos GxHora por día de la semana y hora."""
+        df = datos.copy()
+        trans_prob, trans_total = self._transiciones_markov(df)
+        d_prep = self.preparar_datos_markov(df)
+        _, _, trans_h, total_h = self.construir_matrices_markov(d_prep, incluir_trasnocho=False)
         df['Dia_Semana'] = pd.to_datetime(df['Fecha'].astype(str)).dt.day_name()
         DIA_ORDER = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
         DIA_NOMBRE = {'Monday':'Lunes','Tuesday':'Martes','Wednesday':'Miercoles','Thursday':'Jueves','Friday':'Viernes','Saturday':'Sabado','Sunday':'Domingo'}
@@ -2592,22 +1689,366 @@ class Loteria:
         probabilidad_max = top_5.iloc[0]
         print(f"\nMaxima probabilidad individual: {mejor_num:2d} ({mejor_animal}) ({probabilidad_max:.2f}%)")
 
+    def _norm_hora(self, h):
+        """Normaliza formato de hora a 'H:MM AM/PM' (ej. '8:00 AM', '7:00 PM')."""
+        try:
+            t = pd.to_datetime(h, format='%I:%M %p', errors='coerce')
+            if pd.isna(t):
+                t = pd.to_datetime(h, format='%H:%M', errors='coerce')
+            if pd.isna(t):
+                return h
+            return t.strftime('%I:%M %p').lstrip('0')
+        except Exception:
+            return h
+
     def probabilidad_maxima_por_hora(self, datos):
-        print("\nAnalisis de Frecuencia Historica por Hora (TOP-10)")
-        frecuencia_completa = datos.groupby('Solo_hora')['Num_Int'].value_counts(normalize=True).mul(100).rename('Probabilidad').reset_index()
-        total_sorteos_por_hora = datos.groupby('Solo_hora').size().reset_index(name='Total_Sorteos')
-        horas_unicas = frecuencia_completa['Solo_hora'].unique()
-        print("\nTop 10 Numeros por Cada Hora")
-        for hora in sorted(horas_unicas):
-            df_hora = frecuencia_completa[frecuencia_completa['Solo_hora'] == hora].copy()
-            total_sorteos = total_sorteos_por_hora[total_sorteos_por_hora['Solo_hora'] == hora]['Total_Sorteos'].iloc[0]
-            top_10 = df_hora.sort_values(by='Probabilidad', ascending=False).head(25)
-            print(f"\nHORA: {hora} (Total Sorteos: {total_sorteos})")
-            rows = []
-            for _, r in top_10.iterrows():
-                a = self.num_int_a_animal.get(int(r['Num_Int']), "?")
-                rows.append(f"{int(r['Num_Int']):2d}({a})")
-            print('  ' + ', '.join(rows))
+        df = datos.copy()
+        if len(df) < 10:
+            return {'top': [], 'por_hora': {}, 'ultimo': {}}
+
+        # Helper para normalizar formato de hora
+        def _norm_hora(h):
+            try:
+                t = pd.to_datetime(h, format='%I:%M %p', errors='coerce')
+                if pd.isna(t):
+                    t = pd.to_datetime(h, format='%H:%M', errors='coerce')
+                if pd.isna(t):
+                    return h
+                return t.strftime('%I:%M %p').lstrip('0')
+            except Exception:
+                return h
+
+        # Normalizar Solo_hora en el dataframe
+        df['Solo_hora_norm'] = df['Solo_hora'].apply(_norm_hora)
+
+        # Frecuencia histórica por hora (normalizada a %)
+        frecuencia_completa = df.groupby('Solo_hora_norm')['Num_Int'].value_counts(normalize=True).mul(100).rename('Probabilidad').reset_index()
+        total_sorteos_por_hora = df.groupby('Solo_hora_norm').size().reset_index(name='Total_Sorteos')
+
+        # Último sorteo
+        ultimo = df.iloc[-1]
+        ultimo_num = int(ultimo['Num_Int'])
+        ultimo_animal = self.num_int_a_animal.get(ultimo_num, '?')
+        ultimo_hora = _norm_hora(ultimo['Solo_hora']) if 'Solo_hora' in ultimo else None
+        ultimo_fecha = pd.to_datetime(ultimo['Fecha']).strftime('%d/%m/%Y') if 'Fecha' in ultimo else ''
+
+        # 12 horas ordenadas (formato normalizado)
+        horas_orden = ["8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
+                       "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM",
+                       "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"]
+
+        por_hora = {}
+        for hora in horas_orden:
+            df_hora = frecuencia_completa[frecuencia_completa['Solo_hora_norm'] == hora].copy()
+            if df_hora.empty:
+                por_hora[hora] = []
+                continue
+            top_items = df_hora.sort_values(by='Probabilidad', ascending=False).head(38)
+            items = []
+            for i, (_, r) in enumerate(top_items.iterrows(), 1):
+                n = int(r['Num_Int'])
+                items.append({'rank': i, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(r['Probabilidad'], 2)})
+            por_hora[hora] = items
+
+        # top = ranking para la hora del último sorteo
+        top_items = por_hora.get(ultimo_hora, [])
+
+        return {
+            'top': top_items,
+            'por_hora': por_hora,
+            'ultimo': {
+                'fecha': ultimo_fecha,
+                'hora': ultimo_hora,
+                'num': ultimo_num,
+                'animal': ultimo_animal
+            }
+        }
+
+    def frecuencia_global(self, datos):
+        """Retorna la frecuencia histórica global (marginal) de todos los animales.
+        No condiciona a hora, día ni animal previo. Es la línea base (baseline)."""
+        df = datos.copy()
+        if len(df) < 10:
+            return {'top': [], 'por_hora': {}, 'ultimo': {}}
+
+        # Frecuencia global normalizada a porcentaje
+        freq = df['Num_Int'].value_counts(normalize=True).mul(100).reset_index()
+        freq.columns = ['Num_Int', 'Probabilidad']
+
+        # Último sorteo (solo para referencia en UI)
+        ultimo = df.iloc[-1]
+        ultimo_num = int(ultimo['Num_Int'])
+        ultimo_animal = self.num_int_a_animal.get(ultimo_num, '?')
+        ultimo_hora = self._norm_hora(ultimo['Solo_hora']) if 'Solo_hora' in ultimo else None
+        ultimo_fecha = pd.to_datetime(ultimo['Fecha']).strftime('%d/%m/%Y') if 'Fecha' in ultimo else ''
+
+        # Construir top 38 ordenado por probabilidad descendente
+        top_items = []
+        for i, (_, r) in enumerate(freq.sort_values('Probabilidad', ascending=False).iterrows(), 1):
+            n = int(r['Num_Int'])
+            top_items.append({'rank': i, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(r['Probabilidad'], 2)})
+
+        # por_hora: delegar a probabilidad_maxima_por_hora para mantener botón "Ver top por hora" funcional
+        freq_hora_data = self.probabilidad_maxima_por_hora(datos)
+        por_hora = freq_hora_data.get('por_hora', {})
+
+        return {
+            'top': top_items,
+            'por_hora': por_hora,
+            'ultimo': {
+                'fecha': ultimo_fecha,
+                'hora': ultimo_hora,
+                'num': ultimo_num,
+                'animal': ultimo_animal
+            }
+        }
+
+    # ==================== MODELO HÍBRIDO CON BACKOFF ====================
+
+    def _construir_modelo_hibrido(self, datos):
+        """Construye las estructuras de conteo para el modelo híbrido.
+        Retorna diccionario con las 4 tablas de frecuencias."""
+        df = datos.copy()
+        if len(df) < 20:
+            return None
+
+        # Normalizar hora
+        df['Solo_hora_norm'] = df['Solo_hora'].apply(self._norm_hora)
+        df['Dia_Semana'] = pd.to_datetime(df['Fecha'].astype(str)).dt.dayofweek  # 0=Lun ... 6=Dom
+
+        # 1. Frecuencia global: {num: count}
+        freq_global = df['Num_Int'].value_counts().to_dict()
+
+        # 2. Frecuencia por hora: {hora: {num: count}}
+        freq_hora = {}
+        for hora, grupo in df.groupby('Solo_hora_norm'):
+            freq_hora[hora] = grupo['Num_Int'].value_counts().to_dict()
+
+        # 3. Frecuencia por día: {dia: {num: count}}
+        freq_dia = {}
+        for dia, grupo in df.groupby('Dia_Semana'):
+            freq_dia[dia] = grupo['Num_Int'].value_counts().to_dict()
+
+        # 4. Frecuencia previo + hora: {previo: {hora: {num: count}}}
+        freq_prev_hora = {}
+        for i in range(1, len(df)):
+            if df.iloc[i-1]['Fecha'] == df.iloc[i]['Fecha']:
+                previo = int(df.iloc[i-1]['Num_Int'])
+                actual = int(df.iloc[i]['Num_Int'])
+                hora = df.iloc[i]['Solo_hora_norm']
+                if previo not in freq_prev_hora:
+                    freq_prev_hora[previo] = {}
+                if hora not in freq_prev_hora[previo]:
+                    freq_prev_hora[previo][hora] = {}
+                freq_prev_hora[previo][hora][actual] = freq_prev_hora[previo][hora].get(actual, 0) + 1
+
+        # 5. Previo + hora + día: {previo: {hora: {dia: {num: count}}}}
+        freq_prev_hora_dia = {}
+        for i in range(1, len(df)):
+            if df.iloc[i-1]['Fecha'] == df.iloc[i]['Fecha']:
+                previo = int(df.iloc[i-1]['Num_Int'])
+                actual = int(df.iloc[i]['Num_Int'])
+                hora = df.iloc[i]['Solo_hora_norm']
+                dia = int(df.iloc[i]['Dia_Semana'])
+                if previo not in freq_prev_hora_dia:
+                    freq_prev_hora_dia[previo] = {}
+                if hora not in freq_prev_hora_dia[previo]:
+                    freq_prev_hora_dia[previo][hora] = {}
+                if dia not in freq_prev_hora_dia[previo][hora]:
+                    freq_prev_hora_dia[previo][hora][dia] = {}
+                freq_prev_hora_dia[previo][hora][dia][actual] = freq_prev_hora_dia[previo][hora][dia].get(actual, 0) + 1
+
+        return {
+            'global': freq_global,
+            'hora': freq_hora,
+            'dia': freq_dia,
+            'prev_hora': freq_prev_hora,
+            'prev_hora_dia': freq_prev_hora_dia,
+            'total_sorteos': len(df)
+        }
+
+    def _guardar_modelo_hibrido(self, modelo, path):
+        """Guarda el modelo híbrido en disco (pickle)."""
+        import pickle
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'wb') as f:
+            pickle.dump(modelo, f)
+        self.logger.info(f"Modelo híbrido guardado en {path}")
+
+    def _cargar_modelo_hibrido(self, path):
+        """Carga el modelo híbrido desde disco (pickle)."""
+        import pickle
+        if not os.path.exists(path):
+            return None
+        with open(path, 'rb') as f:
+            modelo = pickle.load(f)
+        self.logger.info(f"Modelo híbrido cargado desde {path}")
+        return modelo
+
+    def predecir_hibrido(self, datos, top_k=25, animal_previo=None, hora=None, dia=None, modelo_guardado=None, pesos=None):
+        """
+        Predicción híbrida con backoff jerárquico.
+        
+        Niveles de backoff (orden de prioridad):
+        1. previo + hora + día (máximo contexto)
+        2. previo + hora
+        3. hora + día
+        4. hora
+        5. día
+        5. global (baseline)
+        
+        Args:
+            datos: DataFrame histórico
+            top_k: número de predicciones a retornar
+            animal_previo: animal/número previo (si None, usa último sorteo)
+            hora: hora objetivo (ej. '7:00 PM') (si None, usa hora último sorteo)
+            dia: día de semana 0-6 (si None, usa día último sorteo)
+            modelo_guardado: path a modelo pickle (si None, construye on-the-fly)
+            pesos: dict con pesos para cada nivel (ej. {'prev_hora_dia': 1.0, 'prev_hora': 0.8, ...})
+        
+        Returns:
+            dict estándar {'top': [...], 'por_hora': {...}, 'ultimo': {...}}
+        """
+        # Pesos por defecto (ajustables)
+        if pesos is None:
+            pesos = {
+                'prev_hora_dia': 1.0,
+                'prev_hora': 0.85,
+                'hora_dia': 0.7,
+                'hora': 0.55,
+                'dia': 0.4,
+                'global': 0.25
+            }
+
+        # Cargar o construir modelo
+        if modelo_guardado and os.path.exists(modelo_guardado):
+            modelo = self._cargar_modelo_hibrido(modelo_guardado)
+            if modelo is None:
+                modelo = self._construir_modelo_hibrido(datos)
+        else:
+            modelo = self._construir_modelo_hibrido(datos)
+        
+        if modelo is None:
+            return {'top': [], 'por_hora': {}, 'ultimo': {}}
+
+        # Determinar contexto del último sorteo si no se provee
+        ultimo = datos.iloc[-1]
+        if animal_previo is None:
+            animal_previo = int(ultimo['Num_Int'])
+        if hora is None:
+            hora = self._norm_hora(ultimo['Solo_hora']) if 'Solo_hora' in ultimo else None
+        if dia is None:
+            dia = int(pd.to_datetime(ultimo['Fecha']).dayofweek) if 'Fecha' in ultimo else None
+
+        # Extraer tablas
+        global_counts = modelo.get('global', {})
+        hora_counts = modelo.get('hora', {})
+        dia_counts = modelo.get('dia', {})
+        prev_hora_counts = modelo.get('prev_hora', {})
+        prev_hora_dia_counts = modelo.get('prev_hora_dia', {})
+
+        # Acumulador de scores ponderados
+        scores = {}
+
+        def _add_scores(source_dict, weight, level_name):
+            """Añade scores ponderados de una tabla al acumulador."""
+            for num, count in source_dict.items():
+                if num not in scores:
+                    scores[num] = 0.0
+                # Normalizar: count / total * 100 * weight
+                total = sum(source_dict.values())
+                if total > 0:
+                    scores[num] += (count / total * 100) * weight
+
+        # Nivel 1: previo + hora + día (máximo contexto)
+        if animal_previo in prev_hora_dia_counts and hora in prev_hora_dia_counts[animal_previo] and dia in prev_hora_dia_counts[animal_previo][hora]:
+            _add_scores(prev_hora_dia_counts[animal_previo][hora][dia], pesos['prev_hora_dia'], 'prev_hora_dia')
+
+        # Nivel 2: previo + hora
+        if animal_previo in prev_hora_counts and hora in prev_hora_counts[animal_previo]:
+            _add_scores(prev_hora_counts[animal_previo][hora], pesos['prev_hora'], 'prev_hora')
+
+        # Nivel 3: hora + día
+        if hora in modelo.get('hora_dia', {}) and dia in modelo['hora_dia'][hora]:
+            _add_scores(modelo['hora_dia'][hora][dia], pesos['hora_dia'], 'hora_dia')
+
+        # Nivel 4: hora
+        if hora in hora_counts:
+            _add_scores(hora_counts[hora], pesos['hora'], 'hora')
+
+        # Nivel 5: día
+        if dia is not None and dia in modelo.get('dia', {}):
+            _add_scores(modelo['dia'][dia], pesos['dia'], 'dia')
+
+        # Nivel 6: global (baseline)
+        if global_counts:
+            _add_scores(global_counts, pesos['global'], 'global')
+
+        # Ordenar y tomar top_k
+        top_sorted = sorted(scores.items(), key=lambda x: -x[1])[:top_k]
+        
+        # Construir top items
+        top_items = []
+        for i, (num, score) in enumerate(top_sorted, 1):
+            top_items.append({
+                'rank': i,
+                'num': int(num),
+                'animal': self.num_int_a_animal.get(int(num), '?'),
+                'score': round(score, 2)
+            })
+
+        # por_hora: para cada hora, calcular scores usando backoff (sin previo)
+        horas_orden = ["8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
+                       "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM",
+                       "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"]
+        
+        por_hora = {}
+        for h in horas_orden:
+            h_scores = {}
+            # Nivel: hora + día (para ese día de la semana)
+            if h in modelo.get('hora_dia', {}) and dia in modelo.get('hora_dia', {}).get(h, {}):
+                for num, count in modelo['hora_dia'][h][dia].items():
+                    total = sum(modelo['hora_dia'][h][dia].values())
+                    if total > 0:
+                        h_scores[num] = h_scores.get(num, 0) + (count / total * 100) * 0.7
+            # Nivel: hora
+            if h in hora_counts:
+                total = sum(hora_counts[h].values())
+                for num, count in hora_counts[h].items():
+                    h_scores[num] = h_scores.get(num, 0) + (count / total * 100) * 0.55
+            # Nivel: día
+            if dia is not None and dia in modelo.get('dia', {}):
+                total = sum(modelo['dia'][dia].values())
+                for num, count in modelo['dia'][dia].items():
+                    h_scores[num] = h_scores.get(num, 0) + (count / total * 100) * 0.4
+            # Nivel: global
+            total_global = sum(global_counts.values()) if global_counts else 1
+            for num, count in global_counts.items():
+                h_scores[num] = h_scores.get(num, 0) + (count / total_global * 100) * 0.25
+
+            h_sorted = sorted(h_scores.items(), key=lambda x: -x[1])[:38]
+            por_hora[h] = [
+                {'rank': i, 'num': int(n), 'animal': self.num_int_a_animal.get(int(n), '?'), 'score': round(s, 2)}
+                for i, (n, s) in enumerate(h_sorted, 1)
+            ]
+
+        # Info último sorteo
+        ultimo = datos.iloc[-1]
+        ultimo_num = int(ultimo['Num_Int'])
+        ultimo_animal = self.num_int_a_animal.get(ultimo_num, '?')
+        ultimo_hora = self._norm_hora(ultimo['Solo_hora']) if 'Solo_hora' in ultimo else None
+        ultimo_fecha = pd.to_datetime(ultimo['Fecha']).strftime('%d/%m/%Y') if 'Fecha' in ultimo else ''
+
+        return {
+            'top': top_items,
+            'por_hora': por_hora,
+            'ultimo': {
+                'fecha': pd.to_datetime(datos.iloc[-1]['Fecha']).strftime('%d/%m/%Y') if 'Fecha' in datos.iloc[-1] else '',
+                'hora': self._norm_hora(datos.iloc[-1]['Solo_hora']) if 'Solo_hora' in datos.iloc[-1] else '',
+                'num': int(datos.iloc[-1]['Num_Int']),
+                'animal': self.num_int_a_animal.get(int(datos.iloc[-1]['Num_Int']), '?')
+            }
+        }
 
     def prediccion_markov_hora(self, datos):
         # Return structured prediction data (no printing) so callers can render as needed.
@@ -2674,11 +2115,14 @@ class Loteria:
         ultimo_animal = self.num_int_a_animal.get(ultimo_num, "?")
         ultimo_hora = ultimo['Solo_hora'] if 'Solo_hora' in ultimo else None
 
+        # Determinar hora objetivo: siguiente hora programada
+        proxima_hora = self._proxima_hora_programada(ultimo_hora) if ultimo_hora else "8:00 AM"
+
         # prepare scored list
         scored = []
         for (prev_n, n), mp in trans_prob.items():
             if prev_n == ultimo_num:
-                hp = hora_freq.get(ultimo_hora, {}).get(n, 0)
+                hp = hora_freq.get(proxima_hora, {}).get(n, 0)
                 scored.append((mp + hp, mp, hp, n))
         scored.sort(reverse=True)
 
@@ -2695,69 +2139,187 @@ class Loteria:
             })
 
         # hours of interest (08:00 AM .. 07:00 PM)
-        horas = ["08:00 AM", "09:00 AM", "10:00 AM", "11:00 AM",
-                 "12:00 PM", "01:00 PM", "02:00 PM", "03:00 PM",
-                 "04:00 PM", "05:00 PM", "06:00 PM", "07:00 PM"]
+        horas = ["8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
+                 "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM",
+                 "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"]
 
         por_hora = {}
 
-        # helper to parse hour strings robustly into time objects
-        def _parse_time(hstr):
-            try:
-                t = pd.to_datetime(hstr, format='%I:%M %p', errors='coerce')
-                if pd.isna(t):
-                    t = pd.to_datetime(hstr, format='%H:%M', errors='coerce')
-                return None if pd.isna(t) else t.time()
-            except Exception:
-                return None
-
-        ultimo_time = _parse_time(ultimo_hora) if ultimo_hora is not None else None
-
         for hora in horas:
             h_scored = []
-            for _, _, _, n in scored[:top_k]:
-                hp = hora_freq.get(hora, {}).get(n, 0)
+            for n in range(38):
                 mp = trans_prob.get((ultimo_num, n), 0)
+                hp = hora_freq.get(hora, {}).get(n, 0)
                 h_scored.append((mp + hp, n))
             h_scored.sort(reverse=True)
             lista = []
-            for s, n in h_scored[:38]:
+            for s, n in h_scored[:top_k]:
                 lista.append({'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(s, 1)})
             por_hora[hora] = lista
 
-        return {'top': top, 'por_hora': por_hora, 'ultimo': {'num': ultimo_num, 'animal': ultimo_animal, 'hora': ultimo_hora}}
+        return {'top': top, 'por_hora': por_hora, 'ultimo': {'fecha': pd.to_datetime(ultimo['Fecha']).strftime('%d/%m/%Y') if 'Fecha' in ultimo else '', 'num': ultimo_num, 'animal': ultimo_animal, 'hora': ultimo_hora}}
 
-    def generar_prediccion_markov_segundo_orden(self, datos, top_k=25):
-        """Markov de segundo orden: usa los últimos 2 números para predecir el siguiente."""
-        if len(datos) < 3:
-            print("Datos insuficientes (min 3 registros).")
-            return
-        ultimo = datos.iloc[-1]
-        penultimo = datos.iloc[-2]
-        num1 = int(penultimo['Num_Int'])
-        num2 = int(ultimo['Num_Int'])
-        a1 = self.num_int_a_animal.get(num1, "?")
-        a2 = self.num_int_a_animal.get(num2, "?")
-        items = self.get_matriz_segundo_orden(datos, num1, num2, top_k=38)
-        if not items:
-            print(f"\nNo hay transiciones registradas para el par ({num1}-{num2}).")
-            return
-        total_muestras = sum(cnt for _, _, cnt in items)
-        print(f"\n{'='*60}")
-        print(f"  PREDICCIÓN MARKOV DE SEGUNDO ORDEN")
-        print(f"{'='*60}")
-        print(f"  Últimos: {num1} ({a1}) → {num2} ({a2})")
-        print(f"  Muestras totales para este par: {total_muestras}")
-        print(f"{'─'*60}")
-        print(f"  {'#':<5} {'Siguiente':<12} {'Animal':<16} {'Prob':<9} {'Muestras':<10}")
-        print(f"  {'─'*50}")
-        for i, (n, prob, cnt) in enumerate(items[:top_k], 1):
-            a = self.num_int_a_animal.get(n, "?")
-            print(f"  {i:<5} {n:<12} {a:<16} {prob:<8.1f}% {cnt:<5}/{total_muestras}")
-        print(f"{'='*60}\n")
-        return items[:top_k]
+    def _proxima_hora_programada(self, ultima_hora_str):
+        """Devuelve la siguiente hora programada después de la dada.
+        Horarios: 8:00 AM → 7:00 PM. Si es 7:00 PM, retorna 8:00 AM (día siguiente)."""
+        horas = ["8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
+                 "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM",
+                 "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"]
+        ultima = self._norm_hora(ultima_hora_str)
+        try:
+            idx = horas.index(ultima)
+            return horas[(idx + 1) % len(horas)]
+        except ValueError:
+            return horas[0]
 
-    # ── Análisis estadístico ──────────────────────────────────────────
+    def get_matriz_markov_por_hora(self, datos):
+        """
+        Retorna dict {hora: { (prev, next): prob }} con 12 matrices.
+        Cada matriz: P(animal_en_hora | animal_anterior) donde el animal anterior 
+        puede ser de cualquier hora anterior en el mismo día.
+        Optimizado: single pass through data + caching.
+        """
+        # Check cache
+        cache_key = id(datos)  # Simple cache key based on object identity
+        if self._matriz_hora_cache is not None and self._matriz_hora_cache_key == cache_key:
+            return self._matriz_hora_cache
+
+        df = datos.copy()
+        df['Solo_hora_norm'] = df['Solo_hora'].apply(self._norm_hora)
+        df = df.sort_values('Timestamp')
+
+        horas_orden = ["8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
+                       "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM",
+                       "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"]
+        hora_to_idx = {h: i for i, h in enumerate(horas_orden)}
+
+        # Initialize counters for each hour
+        trans_counts = {h: {} for h in horas_orden}
+        trans_totals = {h: {} for h in horas_orden}
+
+        # Single pass through all days
+        for fecha, grupo_dia in df.groupby('Fecha'):
+            grupo_dia = grupo_dia.sort_values('Timestamp')
+            # Get hour index for each row
+            horas_dia = [hora_to_idx.get(h, -1) for h in grupo_dia['Solo_hora_norm']]
+            
+            for i in range(1, len(grupo_dia)):
+                h_curr = horas_dia[i]
+                h_prev = horas_dia[i-1]
+                
+                if h_curr == -1 or h_prev == -1:
+                    continue
+                if h_curr <= h_prev:
+                    continue  # Only forward transitions in time
+                
+                hora_actual = horas_orden[h_curr]
+                prev = int(grupo_dia.iloc[i-1]['Num_Int'])
+                nxt = int(grupo_dia.iloc[i]['Num_Int'])
+                
+                trans_counts[hora_actual][(prev, nxt)] = trans_counts[hora_actual].get((prev, nxt), 0) + 1
+                trans_totals[hora_actual][prev] = trans_totals[hora_actual].get(prev, 0) + 1
+
+        # Build matrices
+        matrices = {}
+        for hora in horas_orden:
+            trans_prob = {}
+            for (p, n), cnt in trans_counts[hora].items():
+                trans_prob[(p, n)] = cnt / trans_totals[hora][p] * 100
+            matrices[hora] = (trans_prob, trans_totals[hora])
+
+        # Store in cache
+        self._matriz_hora_cache = matrices
+        self._matriz_hora_cache_key = cache_key
+        return matrices
+
+    def generar_prediccion_markov_hora(self, datos, top_k=25, hora_objetivo=None):
+        """
+        Markov × Hora REAL: usa matriz de transición de la hora objetivo.
+        
+        Retorna dict con 'top', 'por_hora', 'ultimo'.
+        """
+        df = datos.copy()
+        df['Solo_hora_norm'] = df['Solo_hora'].apply(self._norm_hora)
+        df = df.sort_values('Timestamp')  # IMPORTANT: sort by timestamp first
+
+        # Obtener matrices por hora (con cache)
+        matrices = self.get_matriz_markov_por_hora(datos)
+
+        # Precompute global matrix once for fallback
+        trans_prob_global, trans_total_global = self._transiciones_markov(datos)
+
+        # Determinar hora objetivo (próxima programada por defecto)
+        if hora_objetivo is None:
+            ultimo = df.iloc[-1]
+            ultima_hora = self._norm_hora(ultimo['Solo_hora']) if 'Solo_hora' in ultimo else None
+            hora_objetivo = self._proxima_hora_programada(ultima_hora) if ultima_hora else "8:00 AM"
+
+        # Obtener matriz de la hora objetivo
+        trans_prob, trans_total = matrices.get(hora_objetivo, ({}, {}))
+
+        # Último sorteo
+        ultimo = df.iloc[-1]
+        ultimo_num = int(ultimo['Num_Int'])
+        ultimo_animal = self.num_int_a_animal.get(ultimo_num, '?')
+        ultimo_fecha = pd.to_datetime(ultimo['Fecha']).strftime('%d/%m/%Y') if 'Fecha' in ultimo else ''
+
+        # Scores basados SOLO en transiciones de esa hora
+        scores = {}
+        if ultimo_num in trans_total and trans_total[ultimo_num] > 0:
+            for n in range(38):
+                p = trans_prob.get((ultimo_num, n), 0)
+                if p > 0:
+                    scores[n] = p
+
+        # Si no hay datos en esa hora, backoff a matriz global
+        if not scores and ultimo_num in trans_total_global and trans_total_global[ultimo_num] > 0:
+            for n in range(38):
+                p = trans_prob_global.get((ultimo_num, n), 0)
+                if p > 0:
+                    scores[n] = p
+
+        # Top items
+        top_items = []
+        for i, (n, score) in enumerate(sorted(scores.items(), key=lambda x: -x[1])[:top_k], 1):
+            top_items.append({'rank': i, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(score, 2)})
+
+        # por_hora: para cada hora, calcular top usando su matriz
+        horas_orden = ["8:00 AM", "9:00 AM", "10:00 AM", "11:00 AM",
+                       "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM",
+                       "4:00 PM", "5:00 PM", "6:00 PM", "7:00 PM"]
+
+        por_hora = {}
+        for h in horas_orden:
+            t_prob, t_total = matrices.get(h, ({}, {}))
+            h_scores = {}
+            if ultimo_num in t_total and t_total[ultimo_num] > 0:
+                for n in range(38):
+                    p = t_prob.get((ultimo_num, n), 0)
+                    if p > 0:
+                        h_scores[n] = p
+            # Backoff a global si vacío (usar matriz global precomputada)
+            if not h_scores and ultimo_num in trans_total_global and trans_total_global[ultimo_num] > 0:
+                for n in range(38):
+                    p = trans_prob_global.get((ultimo_num, n), 0)
+                    if p > 0:
+                        h_scores[n] = p
+
+            h_sorted = sorted(h_scores.items(), key=lambda x: -x[1])[:38]
+            por_hora[h] = [
+                {'rank': i, 'num': n, 'animal': self.num_int_a_animal.get(n, '?'), 'score': round(s, 2)}
+                for i, (n, s) in enumerate(h_sorted, 1)
+            ]
+
+        return {
+            'top': top_items,
+            'por_hora': por_hora,
+            'ultimo': {
+                'fecha': pd.to_datetime(datos.iloc[-1]['Fecha']).strftime('%d/%m/%Y'),
+                'hora': self._norm_hora(datos.iloc[-1]['Solo_hora']),
+                'num': int(datos.iloc[-1]['Num_Int']),
+                'animal': self.num_int_a_animal.get(int(datos.iloc[-1]['Num_Int']), '?')
+            }
+        }
 
     def _get_accuracy_top_k(self, datos, top_k=25, counts=None, totals=None):
         """Calcula accuracy de Markov Top-K en todo el dataset.
@@ -2786,7 +2348,6 @@ class Loteria:
                         hits += 1
                     total += 1
         return hits / total if total > 0 else 0.0
-
 
     def prediccion_por_hora_especifica(self, datos):
         print("\nPrediccion Historica por Hora Especifica")
@@ -3689,60 +3250,6 @@ class Loteria:
         m = self.get_matriz_hora(datos, hora_origen, hora_destino, top_k=top_k, incluir_trasnocho=incluir_trasnocho)
         return {self.num_int_a_animal.get(k, str(k)): v for k, v in m.items()}
 
-    def get_matriz_segundo_orden(self, datos, num1, num2, top_k=38):
-        """Retorna [(siguiente_num, prob%, muestras)] top_k usando Markov de 2do orden sobre Num_Int."""
-        from collections import defaultdict
-        d = self.preparar_datos_markov(datos)
-        conteo = defaultdict(lambda: defaultdict(int))
-        total = defaultdict(int)
-        for _, grupo in d.groupby('Fecha'):
-            grupo = grupo.sort_values('Hora')
-            for i in range(2, len(grupo)):
-                a, b, c = grupo.iloc[i-2]['Num_Int'], grupo.iloc[i-1]['Num_Int'], grupo.iloc[i]['Num_Int']
-                conteo[(a, b)][c] += 1
-                total[(a, b)] += 1
-        par = (num1, num2)
-        if par not in total or total[par] == 0:
-            return []
-        t = total[par]
-        items = [(c, cnt / t * 100, cnt) for c, cnt in conteo[par].items()]
-        items.sort(key=lambda x: -x[1])
-        return items[:top_k]
-
-    def get_matriz_coocurrencia(self, datos, top_k=38):
-        """
-        Retorna dict[numero_int] = [(siguiente_num, prob %, muestras), ...] top_k
-        basado en co-ocurrencia: numeros que suelen salir en el mismo dia.
-        """
-        from collections import defaultdict
-        d = datos.copy()
-        if 'Fecha' not in d.columns:
-            return {}
-        coex = defaultdict(lambda: defaultdict(int))
-        total = defaultdict(int)
-        for _, grupo in d.groupby('Fecha'):
-            nums = set(grupo['Num_Int'].unique())
-            for n in nums:
-                total[n] += 1
-                for n2 in nums:
-                    if n2 != n:
-                        coex[n][n2] += 1
-        resultado = {}
-        for n in range(38):
-            if n not in total or total[n] == 0:
-                resultado[n] = []
-                continue
-            t = total[n]
-            scores = [(n2, cnt / t * 100, cnt) for n2, cnt in coex[n].items()]
-            scores.sort(key=lambda x: -x[1])
-            resultado[n] = scores[:top_k]
-        return resultado
-
-    def get_matriz_coocurrencia_por_animal(self, datos, top_k=38):
-        """Wrapper de get_matriz_coocurrencia con claves de animal."""
-        m = self.get_matriz_coocurrencia(datos, top_k=top_k)
-        return {self.num_int_a_animal.get(k, str(k)): v for k, v in m.items()}
-
     def get_prediccion_combinada(self, datos, num_origen, hora_origen, hora_destino, top_k=10, incluir_trasnocho=False):
         """
         Combina 4 fuentes para predecir el siguiente Num_Int:
@@ -4086,11 +3593,6 @@ class Loteria:
             "Prediccion Siguiente (Basado en Ultimo Numero - Markov)",
             "Probabilidad Maxima Historica por Hora (Tabla Completa - TOP-10)",
             "Prediccion Historica por Hora Especifica (TOP-10)",
-            "ENTRENAR: Random Forest Optimizado (Auto-tuning)",
-            "ENTRENAR: XGBoost Optimizado (Auto-tuning)",
-            "CARGAR Modelo Pre-entrenado",
-            "Evaluar Estrategia Dinamica (Frecuencia Historica)",
-            "Evaluar Estrategia Dinamica (Prediccion de IA/ML)",
             "Evaluar Estrategia Solo Manana (Hasta Hora Especifica)",
             "Evaluar Estrategia Dinamica Filtrada (Ganancia Neta Positiva)",
             "Analisis Estadistico Avanzado (Dias Ganadores vs Perdedores)",
@@ -4102,9 +3604,6 @@ class Loteria:
             "Web Scraper - Actualizar Datos desde loteriadehoy.com",
             "Salir del Programa"
         ]
-        matriz_ia_entrenada = None
-        modelo_cargado = None
-        le_y_cargado = None
 
         while True:
             opcion_elegida = mostrar_menu("Programa de Prediccion - Menu Principal", opciones)
@@ -4123,42 +3622,6 @@ class Loteria:
                 self.probabilidad_maxima_por_hora(datos.copy())
             elif opcion_elegida == 6:
                 self.prediccion_por_hora_especifica(datos.copy())
-            elif opcion_elegida == 7:
-                matriz_ia_entrenada = self.random_forest_optimizado(datos.copy())
-                if matriz_ia_entrenada:
-                    print("\nMatriz de prediccion Random Forest Optimizado generada.")
-            elif opcion_elegida == 8:
-                matriz_ia_entrenada = self.xgboost_optimizado(datos.copy())
-                if matriz_ia_entrenada:
-                    print("\nMatriz de prediccion XGBoost Optimizado generada.")
-            elif opcion_elegida == 9:
-                print("\nCARGAR MODELO PRE-ENTRENADO")
-                print("1. Cargar Random Forest")
-                print("2. Cargar XGBoost")
-                sub_opcion = input("Selecciona tipo de modelo: ").strip()
-                if sub_opcion == '1':
-                    modelo_cargado, le_y_cargado, metricas = self.cargar_ultimo_modelo("random_forest")
-                    if modelo_cargado:
-                        print("Random Forest cargado - Listo para predicciones")
-                elif sub_opcion == '2':
-                    modelo_cargado, le_y_cargado, metricas = self.cargar_ultimo_modelo("xgboost")
-                    if modelo_cargado:
-                        print("XGBoost cargado - Listo para predicciones")
-            elif opcion_elegida == 10:
-                self.evaluacion_estrategia_frecuencia(datos.copy())
-            elif opcion_elegida == 11:
-                if matriz_ia_entrenada is None and modelo_cargado is None:
-                    print("\nADVERTENCIA: Primero debes ejecutar la Opcion 7, 8 o 9.")
-                elif modelo_cargado:
-                    datos_con_features = self.agregar_caracteristicas_avanzadas(datos.copy())
-                    matriz_prediccion = self.predecir_top_k_por_hora(
-                        modelo_cargado, le_y_cargado, datos_con_features.copy(), k=25
-                    )
-                    self.mostrar_matriz_prediccion(matriz_prediccion)
-                    self.evaluacion_estrategia_ia(datos.copy(), matriz_prediccion)
-                else:
-                    self.mostrar_matriz_prediccion(matriz_ia_entrenada)
-                    self.evaluacion_estrategia_ia(datos.copy(), matriz_ia_entrenada)
             elif opcion_elegida == 12:
                 print("\nESTRATEGIA SOLO MANANA")
                 print("1. Jugar hasta las 12:00 (4 horas)")
@@ -4261,7 +3724,7 @@ class Loteria:
                             print(f"{len(df)} nuevos registros agregados")
                         else:
                             print("No se encontraron nuevos registros")
-            elif opcion_elegida == 21:
+            elif opcion_elegida == 16:
                 print("\nGracias por usar el programa de prediccion! Saliendo...")
                 break
 

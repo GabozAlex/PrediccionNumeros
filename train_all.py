@@ -2,6 +2,8 @@ import pandas as pd
 import sys
 import os
 
+from utils import load_and_prepare_data
+
 LOTTERIES = [
     {
         'name': 'Lotto Activo',
@@ -28,11 +30,6 @@ LOTTERIES = [
         'module': 'lotto_activo_rd',
         'analizador': None,
     },
-    {
-        'name': 'Lotto Activo Unificado',
-        'module': 'lotto_activo_unificado',
-        'analizador': None,
-    },
 ]
 
 
@@ -48,19 +45,7 @@ def load_data(config):
     if not os.path.exists(excel_file):
         print(f"  Archivo no encontrado: {excel_file}")
         return None
-
-    datos = pd.read_excel(excel_file)
-    datos['Animal'] = datos['Animal'].astype(str).str.strip().str.upper()
-    datos['Numero'] = pd.to_numeric(datos['Numero'], errors='coerce')
-    datos['Fecha'] = pd.to_datetime(datos['Fecha'], errors='coerce').dt.date
-    datos['Hora'] = datos['Hora'].astype(str).str.strip()
-    datos['Timestamp'] = pd.to_datetime(
-        datos['Fecha'].astype(str) + ' ' + datos['Hora'], errors='coerce'
-    )
-    datos = datos.dropna(subset=['Timestamp']).reset_index(drop=True)
-    datos['Solo_hora'] = datos['Timestamp'].dt.strftime('%I:%M %p').str.strip()
-    datos = datos.sort_values(by='Timestamp').reset_index(drop=True)
-    datos = config['analizador'].agregar_caracteristicas_avanzadas(datos)
+    datos = load_and_prepare_data(excel_file, config['analizador'])
     return datos
 
 

@@ -19,12 +19,11 @@ class MLModelHandler:
         self.config = config
         self.logger = logger
         self.numeric_features = [
-            'Numero', 'Num_Int', 'Num_Int_Prev', 'Dif_Ciclica_N', 'Media_5_N', 'Std_5_N',
+            'Num_Int_Prev', 'Dif_Ciclica_N', 'Media_5_N', 'Std_5_N',
             'Hora_Num', 'Dia_Semana', 'Mes', 'Frecuencia_Animal_10', 'Media_Movil_5', 'Std_Movil_5'
         ]
         self.categorical_features = [
-            'Animal', 'Color_Numero', 'Color_Previo', 'Paridad_Numero',
-            'Paridad_Previo', 'Grupo_Ruleta', 'Grupo_Ruleta_Previo',
+            'Color_Previo', 'Paridad_Previo', 'Grupo_Ruleta_Previo',
             'Repite_Animal', 'Mismo_Animal_3_Sorteos', 'Repite_Num', 'Mismo_Num_3'
         ]
 
@@ -200,12 +199,12 @@ class MLModelHandler:
     def guardar_modelo(self, modelo, le_y, metricas, nombre_modelo, modelo_dir=None):
         """Guarda modelo y metadatos."""
         if modelo_dir is None:
-            modelo_dir = f"modelos/{self.config['nombre_modelo']}"
+            modelo_dir = self.config.get('modelos_dir') or f"modelos/{self.config.get('nombre_modelo', 'default')}"
 
         import os
         os.makedirs(modelo_dir, exist_ok=True)
 
-        modelo_path = f"{modelo_dir}/{nombre_modelo}.pkl"
+        modelo_path = os.path.join(modelo_dir, f"{nombre_modelo}.pkl")
         joblib.dump(modelo, modelo_path)
 
         metadatos = {
@@ -215,7 +214,7 @@ class MLModelHandler:
             'timestamp': datetime.now().isoformat()
         }
 
-        metadatos_path = f"{modelo_dir}/{nombre_modelo}_meta.pkl"
+        metadatos_path = os.path.join(modelo_dir, f"{nombre_modelo}_meta.pkl")
         joblib.dump(metadatos, metadatos_path)
 
         self.logger.info(f"Modelo guardado: {modelo_path}")
@@ -228,8 +227,8 @@ class MLModelHandler:
         """Carga el último modelo entrenado del tipo especificado."""
         import glob
 
-        modelo_dir = f"modelos/{self.config['nombre_modelo']}"
-        patron = f"{modelo_dir}/{tipo_modelo}_*.pkl"
+        modelo_dir = self.config.get('modelos_dir') or f"modelos/{self.config.get('nombre_modelo', 'default')}"
+        patron = os.path.join(modelo_dir, f"{tipo_modelo}_*.pkl")
         archivos = glob.glob(patron)
 
         if not archivos:
@@ -248,25 +247,69 @@ class MLModelHandler:
         archivos_ordenados = sorted(modelos, key=lambda x: x[0])
         return archivos_ordenados[-1][1]
 
+    def _preparar_datos_para_ml(self, datos):
+        """Prepara datos para ML."""
+        df = datos.copy()
+        if 'Fecha' in df.columns and not pd.api.types.is_datetime64_any_dtype(df['Fecha']):
+            df['Fecha'] = pd.to_datetime(df['Fecha'])
+        df = df.sort_values('Fecha').reset_index(drop=True)
+        feat_cols = self.numeric_features + self.categorical_features
+        missing = [c for c in feat_cols if c not in df.columns]
+        if missing:
+            raise ValueError(f"Faltan features para ML: {missing}")
+        df_ml = df.dropna(subset=feat_cols + ['Num_Int']).copy()
+        X = df_ml[feat_cols]
+        y = df_ml['Num_Int']
+        return X, y
+
+    def preparar_datos_ml_completo(self, datos):
+        """Devuelve X,Y,le_y,numeric_features,categorical_features,available_features (compatibilidad)."""
+        X, y = self._preparar_datos_para_ml(datos)
+        from sklearn.preprocessing import LabelEncoder
+        le_y = LabelEncoder()
+        Y = le_y.fit_transform(y.astype(int))
+        available_features = self.numeric_features + self.categorical_features
+        return X, Y, le_y, list(self.numeric_features), list(self.categorical_features), available_features
+
     def random_forest_optimizado(self, datos):
-        """Entrena y guarda modelo Random Forest optimizado."""
+        """Entrena y guarda modelo Random Forest optimizado (basico)."""
         X, Y = self._preparar_datos_para_ml(datos)
-        modelo, metricas = self.entrenar_modelo_con_optimizacion(X, Y, 'rf')
+        from sklearn.ensemble import RandomForestClassifier
+        modelo, metricas = self.entrenar_modelo_ml(
+            X, Y,
+            RandomForestClassifier(n_estimators=200, max_depth=15, random_state=42, n_jobs=-1),
+            'random_forest'
+        )
         self.guardar_modelo(modelo, None, metricas, 'random_forest')
         return modelo
 
     def xgboost_optimizado(self, datos):
-        """Entrena y guarda modelo XGBoost optimizado."""
+        """Entrena y guarda modelo XGBoost optimizado (basico)."""
         X, Y = self._preparar_datos_para_ml(datos)
-        modelo, metricas = self.entrenar_modelo_con_optimizacion(X, Y, 'xgb')
+        from xgboost import XGBClassifier
+        modelo, metricas = self.entrenar_modelo_ml(
+            X, Y,
+            XGBClassifier(n_estimators=200, max_depth=6, random_state=42, eval_metric='mlogloss', n_jobs=-1),
+            'xgboost'
+        )
         self.guardar_modelo(modelo, None, metricas, 'xgboost')
         return modelo
 
-    def _preparar_datos_para_ml(self, datos):
-        """Prepara datos para ML (placeholder para implementación real)."""
-        X = datos[self.numeric_features + self.categorical_features]
-        y = datos['Num_Int']
-        return X, y
+    def lightgbm_optimizado(self, datos):
+        """Entrena y guarda modelo LightGBM (basico)."""
+        X, Y = self._preparar_datos_para_ml(datos)
+        try:
+            import lightgbm as lgb
+        except Exception as e:
+            self.logger.error(f"LightGBM no disponible: {e}")
+            return None
+        modelo, metricas = self.entrenar_modelo_ml(
+            X, Y,
+            lgb.LGBMClassifier(n_estimators=200, num_leaves=31, max_depth=5, learning_rate=0.1, random_state=42, n_jobs=-1, verbose=-1),
+            'lightgbm'
+        )
+        self.guardar_modelo(modelo, None, metricas, 'lightgbm')
+        return modelo
 
     def predecir_top_k_por_hora(self, pipeline, le_y, df_ml, k=25):
         """Hace predicción Top-K para una hora específica."""

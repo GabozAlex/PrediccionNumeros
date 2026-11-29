@@ -5,6 +5,8 @@ This module provides the graphical user interface with improved UX.
 
 import sys
 import os
+import io
+import contextlib
 import time
 import threading
 import datetime
@@ -73,24 +75,13 @@ class ModernLottoUI:
         self.notebook = ttk.Notebook(root)
         self.notebook.pack(fill=tk.BOTH, expand=True)
 
-        self.modelos_rf = {}
-        self.le_y_rf = {}
-        self.modelos_xgb = {}
-        self.le_y_xgb = {}
-        self.modelos_lgb = {}
-        self.le_y_lgb = {}
 
         self._crear_interfaz()
         self._configurar_estilo()
-        self._actualizar_info_modelos()
 
     def _configurar_estilo(self):
         style = ttk.Style()
         style.theme_use('clam')
-        style.configure('ML.TButton', font=('', 10, 'bold'), padding=8)
-        style.map('ML.TButton',
-                  background=[('active', '#45a049'), ('!active', '#4CAF50')],
-                  foreground=[('active', 'white'), ('!active', 'white')])
 
     def _crear_interfaz(self):
         self._crear_pestana_prediccion()
@@ -138,7 +129,6 @@ class ModernLottoUI:
             sel = self.combo_pred_loteria.get()
             if sel:
                 self.current_lottery = sel
-                self._actualizar_info_modelos()
         self.combo_pred_loteria.bind('<<ComboboxSelected>>', _on_pred_loteria_change)
 
         # Method
@@ -146,10 +136,9 @@ class ModernLottoUI:
         row1.pack(fill=tk.X, pady=5)
         ttk.Label(row1, text="Método:", width=12).pack(side=tk.LEFT)
         self.combo_metodo = ttk.Combobox(row1, values=[
-            "Markov", "Markov x Hora", "Markov Orden 2",
+            "Markov", "Markov x Hora",
             "Frecuencia x Hora",
-            "Markov x Dia", "Markov x Hora + Frecuencia x Hora",
-            "Random Forest", "XGBoost", "LightGBM"
+            "Markov x Dia", "Markov x Hora + Frecuencia x Hora"
         ], state="readonly", width=37)
         self.combo_metodo.pack(side=tk.LEFT, padx=5)
         self.combo_metodo.current(1)
@@ -160,27 +149,6 @@ class ModernLottoUI:
         ], state="readonly", width=8)
         self.combo_top_k.pack(side=tk.LEFT, padx=5)
         self.combo_top_k.current(4)
-
-        # Train buttons next to method
-        self.btn_entrenar_rf = ttk.Button(row1, text="Entrenar RF",
-                                          command=lambda: self._entrenar_modelo_con_progreso('rf'))
-        self.btn_entrenar_rf.pack(side=tk.LEFT, padx=2)
-        self.btn_entrenar_xgb = ttk.Button(row1, text="Entrenar XGB",
-                                           command=lambda: self._entrenar_modelo_con_progreso('xgb'))
-        self.btn_entrenar_xgb.pack(side=tk.LEFT, padx=2)
-        self.btn_entrenar_lgb = ttk.Button(row1, text="Entrenar LGB",
-                                           command=lambda: self._entrenar_modelo_con_progreso('lgb'))
-        self.btn_entrenar_lgb.pack(side=tk.LEFT, padx=2)
-
-        # Info labels for last training date
-        info_row = ttk.Frame(pred_frame)
-        info_row.pack(fill=tk.X, pady=(0, 2))
-        self.info_rf_label = ttk.Label(info_row, text="RF: --", font=('', 8), foreground="gray")
-        self.info_rf_label.pack(side=tk.LEFT, padx=(12, 30))
-        self.info_xgb_label = ttk.Label(info_row, text="XGB: --", font=('', 8), foreground="gray")
-        self.info_xgb_label.pack(side=tk.LEFT, padx=0)
-        self.info_lgb_label = ttk.Label(info_row, text="LGB: --", font=('', 8), foreground="gray")
-        self.info_lgb_label.pack(side=tk.LEFT, padx=0)
 
         # Animal/Num input
         row2 = ttk.Frame(pred_frame)
@@ -198,7 +166,6 @@ class ModernLottoUI:
 
         btn_frame = ttk.Frame(pred_frame)
         btn_frame.pack(fill=tk.X, pady=10)
-        self.btn_predecir = ttk.Button(btn_frame, text="Predecir", command=self._predecir_principal, style='ML.TButton')
         self.btn_predecir.pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_frame, text="Ver Top por Hora", command=self._ver_top_por_hora_dialog).pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_frame, text="Limpiar", command=self._limpiar_campos).pack(side=tk.LEFT, padx=5)
@@ -225,86 +192,6 @@ class ModernLottoUI:
         for col in columns:
             self.tree_resultados.heading(col, text=col, command=lambda c=col: self._tree_sort_by(self.tree_resultados, c, False))
 
-    def _actualizar_info_modelos(self):
-        """Lee la fecha del último modelo entrenado y actualiza las etiquetas."""
-        try:
-            analizador = self._get_analizador()
-            for tipo, label in [('random_forest', self.info_rf_label), ('xgboost', self.info_xgb_label), ('lightgbm', self.info_lgb_label)]:
-                try:
-                    modelo_dir = None
-                    search_dirs = [analizador.config.get('modelos_dir', 'modelos'), 'modelos']
-                    for sd in search_dirs:
-                        if not os.path.exists(sd):
-                            continue
-                        dirs = [d for d in os.listdir(sd) if d.startswith(tipo)]
-                        if dirs:
-                            dirs.sort(reverse=True)
-                            modelo_dir = os.path.join(sd, dirs[0])
-                            break
-                    if modelo_dir:
-                        info_path = os.path.join(modelo_dir, 'info.json')
-                        if os.path.exists(info_path):
-                            with open(info_path) as f:
-                                info = json.load(f)
-                            fec = info.get('fecha_entrenamiento', 'desconocida')
-                            # Convert YYYYMMDD_HHMMSS to readable
-                            try:
-                                dt = datetime.datetime.strptime(fec, "%Y%m%d_%H%M%S")
-                                fec = dt.strftime("%d/%m/%Y %H:%M")
-                            except Exception:
-                                pass
-                            label.config(text=f"{tipo.replace('_',' ').title()}: {fec}", foreground="gray")
-                        else:
-                            label.config(text=f"{tipo.replace('_',' ').title()}: fecha no disponible", foreground="gray")
-                    else:
-                        label.config(text=f"{tipo.replace('_',' ').title()}: nunca entrenado", foreground="gray")
-                except Exception:
-                    label.config(text=f"{tipo.replace('_',' ').title()}: error", foreground="red")
-        except Exception:
-            pass
-
-    def _entrenar_modelo_con_progreso(self, tipo):
-        dialog, txt = self._crear_progress_dialog(f"Entrenando {tipo.upper()}...")
-        analizador = self._get_analizador()
-        if analizador is None:
-            dialog.destroy()
-            return
-        loteria = self.combo_pred_loteria.get()
-        excel = self._get_excel_path(loteria)
-
-        def entrenar():
-            old_stdout = sys.stdout
-            sys.stdout = RedirectText(txt)
-            try:
-                self._log_progress(txt, f"Iniciando entrenamiento {tipo.upper()} para {loteria}...")
-                self._log_progress(txt, "Cargando datos...")
-                datos = pd.read_excel(excel)
-                self._log_progress(txt, f"Datos cargados: {len(datos)} registros")
-                from utils import load_and_prepare_data
-                datos = load_and_prepare_data(excel, analizador)
-                self._log_progress(txt, "Datos preparados con features avanzadas.")
-                self._log_progress(txt, "Iniciando optimización de hiperparámetros (esto puede tomar varios minutos)...")
-                if tipo == 'rf':
-                    resultado = analizador.random_forest_optimizado(datos)
-                elif tipo == 'lgb':
-                    resultado = analizador.lightgbm_optimizado(datos)
-                else:
-                    resultado = analizador.xgboost_optimizado(datos)
-                if resultado is not None:
-                    self._log_progress(txt, "Modelo entrenado y guardado exitosamente.")
-                else:
-                    self._log_progress(txt, "ERROR: No se pudo entrenar el modelo (datos insuficientes o error).")
-            except Exception as e:
-                self._log_progress(txt, f"ERROR: {e}")
-                traceback.print_exc()
-            finally:
-                sys.stdout = old_stdout
-                self._log_progress(txt, "\nProceso completado. Puede cerrar esta ventana.")
-                self.root.after(0, self._actualizar_info_modelos)
-
-        t = threading.Thread(target=_safe_thread(entrenar, dialog, txt), daemon=True)
-        t.start()
-
     def _tree_sort_by(self, tree, col, descending):
         data = [(tree.set(child, col), child) for child in tree.get_children('')]
         try:
@@ -319,49 +206,11 @@ class ModernLottoUI:
         self.entry_animal.delete(0, tk.END)
         self.tree_resultados.delete(*self.tree_resultados.get_children())
 
-    def _mostrar_prediccion_ml_en_tree(self, prediccion, analizador, nombre_modelo):
-        """Agrega resultados de un modelo ML (RF/XGB/LGB) al tree_resultados
-        y guarda last_prediccion_data para 'Ver Top por Hora'.
-        prediccion: dict hora -> [lista de ints 0-37 en orden de probabilidad]
-        """
+    def _mostrar_texto_en_tree(self, texto):
+        """Muestra texto de consola en el tree_resultados como filas."""
         self.tree_resultados.delete(*self.tree_resultados.get_children())
-        if not prediccion:
-            return
-        from collections import defaultdict
-        from datetime import datetime
-        scores = defaultdict(float)
-        freq = defaultdict(int)
-        total_horas = len(prediccion)
-        por_hora = {}
-        for hora_24, nums in prediccion.items():
-            try:
-                dt = datetime.strptime(hora_24, "%H:%M:%S")
-                hora_12 = dt.strftime("%I:%M %p")
-            except Exception:
-                hora_12 = hora_24
-            lista = []
-            for pos, n in enumerate(nums[:25]):
-                peso = 25 - pos
-                scores[int(n)] += peso
-                freq[int(n)] += 1
-                lista.append({
-                    'num': int(n),
-                    'animal': analizador.num_int_a_animal.get(int(n), "?"),
-                    'score': round(peso / 25 * 100, 1)
-                })
-            por_hora[hora_12] = lista
-        self.last_prediccion_data = {'top': [], 'por_hora': por_hora}
-        top = sorted(scores.items(), key=lambda x: (-x[1], -freq[x[0]]))[:25]
-        for rank, (num, score) in enumerate(top, 1):
-            animal = analizador.num_int_a_animal.get(num, "?")
-            pct_hora = freq[num] / total_horas * 100
-            self.tree_resultados.insert('', 'end', values=(
-                rank, num, animal, round(score, 1), '--', f'{pct_hora:.0f}%'
-            ))
-        print(f"Top 25 predicciones {nombre_modelo} (agregadas de {total_horas} horas):")
-        for rank, (num, score) in enumerate(top, 1):
-            animal = analizador.num_int_a_animal.get(num, "?")
-            print(f"  {rank:2d}. {num:2d} ({animal}) - Score: {score:.1f}")
+        for i, linea in enumerate(texto.strip().split('\n'), 1):
+            self.tree_resultados.insert('', 'end', values=(i, linea, '', '', '', ''))
 
     def _predecir_principal(self):
         self.tree_resultados.delete(*self.tree_resultados.get_children())
@@ -382,31 +231,34 @@ class ModernLottoUI:
             return
 
         try:
-            print(f"=== Predicción por {metodo} ===")
-            print(f"Loteria: {self.current_lottery}")
-            if entrada:
-                print(f"Consulta: {entrada}")
-            print("-" * 50)
+            output_init = io.StringIO()
+            with contextlib.redirect_stdout(output_init):
+                print(f"=== Prediccion por {metodo} ===")
+                print(f"Loteria: {self.current_lottery}")
+                if entrada:
+                    print(f"Consulta: {entrada}")
+                print("-" * 50)
 
-            excel = self._get_excel_path(self.current_lottery)
-            if not os.path.exists(excel):
-                print(f"Archivo no encontrado: {excel}")
-                return
-            from utils import load_and_prepare_data
-            datos = load_and_prepare_data(excel, analizador)
-            if datos is None or len(datos) < 2:
-                print("Datos insuficientes para predicción.")
-                return
+                excel = self._get_excel_path(self.current_lottery)
+                if not os.path.exists(excel):
+                    print(f"Archivo no encontrado: {excel}")
+                    self._mostrar_texto_en_tree(output_init.getvalue())
+                    return
+                from utils import load_and_prepare_data
+                datos = load_and_prepare_data(excel, analizador)
+                if datos is None or len(datos) < 2:
+                    print("Datos insuficientes para prediccion.")
+                    self._mostrar_texto_en_tree(output_init.getvalue())
+                    return
 
             if metodo == "Markov":
-                analizador.generar_matriz_probabilidad(datos)
-                ultimo = datos.iloc[-1]
-                ultimo_num = int(ultimo['Num_Int'])
-                print(f"\nMatriz de transición generada. Último número: {ultimo_num}")
-                print("(Usar consola para ver detalles completos)")
-
-            elif metodo == "Markov Orden 2":
-                analizador.generar_prediccion_markov_segundo_orden(datos, top_k=top_k)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    analizador.generar_matriz_probabilidad(datos)
+                    ultimo = datos.iloc[-1]
+                    ultimo_num = int(ultimo['Num_Int'])
+                    print(f"\nMatriz de transicion generada. Ultimo numero: {ultimo_num}")
+                self._mostrar_texto_en_tree(output.getvalue())
 
             elif metodo == "Markov x Hora":
                 data = analizador.generar_prediccion_markov(datos, top_k=top_k)
@@ -427,10 +279,16 @@ class ModernLottoUI:
                 print('\n'.join(lines))
 
             elif metodo == "Frecuencia x Hora":
-                analizador.probabilidad_maxima_por_hora(datos)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    analizador.probabilidad_maxima_por_hora(datos)
+                self._mostrar_texto_en_tree(output.getvalue())
 
             elif metodo == "Markov x Dia":
-                analizador.prediccion_markov_dia_semana(datos, top_k=top_k)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    analizador.prediccion_markov_dia_semana(datos, top_k=top_k)
+                self._mostrar_texto_en_tree(output.getvalue())
 
             elif metodo == "Markov x Hora + Frecuencia x Hora":
                 data = analizador.generar_prediccion_markov(datos, top_k=top_k)
@@ -449,42 +307,6 @@ class ModernLottoUI:
                         lines.append(f"  #{it['num']:2d} {it['animal']:<14} Score: {it['score']}")
                     lines.append("")
                 print('\n'.join(lines))
-
-            elif metodo == "Random Forest":
-                modelo, le_y, metricas = analizador.cargar_ultimo_modelo('random_forest')
-                if modelo is None:
-                    print("No hay modelo Random Forest guardado. Use 'Entrenar RF' primero.")
-                else:
-                    fec = metricas.get('fecha_entrenamiento', 'desconocida')
-                    muestras = metricas.get('num_muestras', 'N/A')
-                    print(f"Modelo RF entrenado: {fec} ({muestras} muestras)")
-                    print("-" * 50)
-                    prediccion = analizador.predecir_top_k_por_hora(modelo, le_y, datos, k=25)
-                    self._mostrar_prediccion_ml_en_tree(prediccion, analizador, "Random Forest")
-
-            elif metodo == "XGBoost":
-                modelo, le_y, metricas = analizador.cargar_ultimo_modelo('xgboost')
-                if modelo is None:
-                    print("No hay modelo XGBoost guardado. Use 'Entrenar XGB' primero.")
-                else:
-                    fec = metricas.get('fecha_entrenamiento', 'desconocida')
-                    muestras = metricas.get('num_muestras', 'N/A')
-                    print(f"Modelo XGB entrenado: {fec} ({muestras} muestras)")
-                    print("-" * 50)
-                    prediccion = analizador.predecir_top_k_por_hora(modelo, le_y, datos, k=25)
-                    self._mostrar_prediccion_ml_en_tree(prediccion, analizador, "XGBoost")
-
-            elif metodo == "LightGBM":
-                modelo, le_y, metricas = analizador.cargar_ultimo_modelo('lightgbm')
-                if modelo is None:
-                    print("No hay modelo LightGBM guardado. Use 'Entrenar LGB' primero.")
-                else:
-                    fec = metricas.get('fecha_entrenamiento', 'desconocida')
-                    muestras = metricas.get('num_muestras', 'N/A')
-                    print(f"Modelo LGB entrenado: {fec} ({muestras} muestras)")
-                    print("-" * 50)
-                    prediccion = analizador.predecir_top_k_por_hora(modelo, le_y, datos, k=25)
-                    self._mostrar_prediccion_ml_en_tree(prediccion, analizador, "LightGBM")
 
         except Exception as e:
             print(f"ERROR: {e}")
@@ -898,7 +720,6 @@ class ModernLottoUI:
 
         btn_frame = ttk.Frame(main)
         btn_frame.pack(fill=tk.X)
-        ttk.Button(btn_frame, text="Guardar", command=guardar, style='ML.TButton').pack(side=tk.LEFT, padx=5)
         ttk.Button(btn_frame, text="Cerrar", command=dialog.destroy).pack(side=tk.LEFT, padx=5)
 
 

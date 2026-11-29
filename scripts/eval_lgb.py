@@ -79,17 +79,17 @@ def main():
 
     print("\nEntrenando Random Forest...")
     pipe_rf.fit(X_train, y_train)
-    clf_rf = pipe_rf.named_steps['classifier']
+    clf_rf = pipe_rf.named_steps['model']
     classes_rf = clf_rf.classes_
 
     print("Entrenando XGBoost...")
     pipe_xgb.fit(X_train, y_train)
-    clf_xgb = pipe_xgb.named_steps['classifier']
+    clf_xgb = pipe_xgb.named_steps['model']
     classes_xgb = clf_xgb.classes_
 
     print("Entrenando LightGBM...")
     pipe_lgb.fit(X_train, y_train)
-    clf_lgb = pipe_lgb.named_steps['classifier']
+    clf_lgb = pipe_lgb.named_steps['model']
     classes_lgb = clf_lgb.classes_
 
     print("\nEvaluando en test...")

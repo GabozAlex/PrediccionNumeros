@@ -1,8 +1,12 @@
 requests>=2.28
 beautifulsoup4>=4.12
+lxml>=4.9
 pandas>=2.0
+numpy>=1.24
+openpyxl>=3.1
 joblib>=1.2
 scikit-learn>=1.2
 xgboost>=1.7
 lightgbm>=4.0
 pytest>=7.0
+# Nota: en algunos sistemas Tkinter se instala por el paquete del SO (python3-tk).
