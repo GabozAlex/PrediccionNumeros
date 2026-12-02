@@ -4,6 +4,26 @@ from tkinter import ttk, messagebox
 from ui.style import apply_scrolledtext_style, center_window
 from ui.widgets.tooltips import ToolTip
 
+METODOS_BASE = [
+    "GxHora", "Markov", "Markov x Hora", "Markov x Dia",
+    "Frecuencia x Hora", "Frecuencia Global", "Híbrido Inteligente"
+]
+
+
+def metodos_ml_disponibles():
+    """{etiqueta_combo: slug} de los modelos ML con dependencias instaladas."""
+    try:
+        from loteria_ml import modelos_disponibles
+        disponibles = modelos_disponibles()
+    except Exception:
+        return {}
+
+    metodos = {f"ML: {label}": slug for slug, label in disponibles.items()}
+    if 'random_forest' in disponibles:
+        metodos["ML + Markov (RF)"] = "random_forest+markov"
+    return metodos
+
+
 METODO_INFO = {
     "Markov": {
         "titulo": "Markov (transiciones globales)",
@@ -73,10 +93,9 @@ class PredictionTab(ttk.Frame):
         row1 = ttk.Frame(pred_frame)
         row1.pack(fill="x", pady=5)
         ttk.Label(row1, text="Método:", width=12).pack(side="left")
-        self.combo_metodo = ttk.Combobox(row1, values=[
-            "GxHora", "Markov", "Markov x Hora", "Markov x Dia",
-            "Frecuencia x Hora", "Frecuencia Global", "Híbrido Inteligente"
-        ], state="readonly", width=22)
+        self.combo_metodo = ttk.Combobox(row1, values=(
+            METODOS_BASE + list(metodos_ml_disponibles().keys())
+        ), state="readonly", width=26)
         self.combo_metodo.pack(side="left", padx=5)
         self.combo_metodo.current(0)
 
@@ -112,14 +131,16 @@ class PredictionTab(ttk.Frame):
         tree_frame = ttk.Frame(results_frame)
         tree_frame.pack(fill="both", expand=True)
 
-        columns = ("#", "Num", "Animal")
+        columns = ("#", "Num", "Animal", "Score")
         self.tree_resultados = ttk.Treeview(tree_frame, columns=columns, show="headings", height=14)
         self.tree_resultados.heading("#", text="#")
         self.tree_resultados.heading("Num", text="Num")
         self.tree_resultados.heading("Animal", text="Animal")
+        self.tree_resultados.heading("Score", text="Score")
         self.tree_resultados.column("#", width=40, anchor="center")
         self.tree_resultados.column("Num", width=50, anchor="center")
         self.tree_resultados.column("Animal", width=160, anchor="w")
+        self.tree_resultados.column("Score", width=70, anchor="center")
         vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=self.tree_resultados.yview)
         self.tree_resultados.configure(yscrollcommand=vsb.set)
         self.tree_resultados.pack(side="left", fill="both", expand=True)
@@ -201,6 +222,11 @@ class PredictionTab(ttk.Frame):
                 data = analizador.frecuencia_global(datos)
             elif metodo == "Híbrido Inteligente":
                 data = analizador.predecir_hibrido(datos, top_k=top_k)
+            elif metodo in metodos_ml_disponibles():
+                data = self._predecir_ml(analizador, datos, metodo, top_k)
+                if data is None:
+                    self.set_status("Listo")
+                    return
             else:
                 messagebox.showerror("Error", f"Método desconocido: {metodo}")
                 return
@@ -230,7 +256,8 @@ class PredictionTab(ttk.Frame):
         self._limpiar_tree()
         for item in data.get('top', [])[:top_k]:
             self.tree_resultados.insert('', 'end', values=(
-                item.get('rank', ''), item.get('num', ''), item.get('animal', '')
+                item.get('rank', ''), item.get('num', ''), item.get('animal', ''),
+                item.get('score', '')
             ))
         # Actualizar label "Último sorteo" con nombre de lotería
         u = data.get('ultimo', {})
@@ -239,14 +266,76 @@ class PredictionTab(ttk.Frame):
             txt = f"{loteria} | Último sorteo: {u.get('fecha','')}  {u.get('hora','')}  —  {u.get('animal','')} (#{u.get('num','')})"
             self.lbl_ultimo.configure(text=txt)
 
+    def _predecir_ml(self, analizador, datos, metodo, top_k):
+        """Predice con un modelo ML; si no está entrenado, ofrece entrenarlo."""
+        slug = metodos_ml_disponibles().get(metodo)
+        if slug is None:
+            messagebox.showerror("Error", f"Modelo no disponible: {metodo}")
+            return None
+
+        combinar_markov = slug.endswith('+markov')
+        slug_base = slug[:-len('+markov')] if combinar_markov else slug
+
+        try:
+            self.set_status(f"Prediciendo con {metodo}…")
+            return analizador.predecir_con_modelo(
+                slug_base, datos, top_k=top_k, combinar_markov=combinar_markov
+            )
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            messagebox.showerror("Error", f"Error usando el modelo: {e}")
+            return None
+
+        if not messagebox.askyesno(
+            "Modelo no entrenado",
+            f"No hay un modelo '{slug_base}' entrenado para esta lotería.\n\n"
+            "¿Entrenarlo ahora? Se ejecuta en segundo plano y, al terminar, "
+            "la predicción se recalcula sola."
+        ):
+            return None
+
+        from ui.dialogs.progress import ProgressDialog
+        self.set_status(f"Entrenando {metodo}…")
+        ProgressDialog(
+            self, f"Entrenando {metodo}", analizador.entrenar_modelo,
+            args=(slug_base, datos), on_done=self._predecir,
+        )
+        return None
+
     def _mostrar_info_metodo(self):
         metodo = self.combo_metodo.get() or "?"
-        info = METODO_INFO.get(metodo, {
-            "titulo": metodo,
-            "que_hace": "Sin descripción disponible.",
-            "como_se_muestra": "La tabla principal muestra #, Num y Animal según el Top seleccionado.",
-            "notas": "",
-        })
+        if metodo.startswith("ML + Markov"):
+            info = {
+                "titulo": metodo,
+                "que_hace": "Promedio de dos distribuciones sobre los 38 animales: la probabilidad "
+                            "del modelo Random Forest entrenado y la probabilidad de transición de "
+                            "Markov(1) desde el último resultado. Peso 50/50 por defecto.",
+                "como_se_muestra": "Tabla: #, Num, Animal y Score (probabilidad combinada %).",
+                "notas": "El ensemble suele mejorar el Top-25 frente al modelo solo, pero rara vez "
+                         "supera de forma estable a Markov por sí mismo. Compara siempre contra el "
+                         "azar (25/38 ≈ 65,8 %).",
+            }
+        elif metodo.startswith("ML: "):
+            info = {
+                "titulo": metodo,
+                "que_hace": "Usa un modelo de Machine Learning entrenado con el historial: "
+                            "aprende la relación entre las features del sorteo anterior "
+                            "(número previo, medias móviles, hora, día, color/paridad previos…) "
+                            "y el animal que sale después. Devuelve una probabilidad por animal.",
+                "como_se_muestra": "Tabla: #, Num, Animal y Score (probabilidad estimada %). "
+                                   "El top se ordena de mayor a menor probabilidad.",
+                "notas": "Las métricas del modelo (Top-25 y logloss) se calculan con walk-forward: "
+                         "siempre sobre sorteos posteriores a los de entrenamiento. Compara el "
+                         "Top-25 con el azar (25/38 ≈ 65,8 %); si no lo supera, el modelo no aporta.",
+            }
+        else:
+            info = METODO_INFO.get(metodo, {
+                "titulo": metodo,
+                "que_hace": "Sin descripción disponible.",
+                "como_se_muestra": "La tabla principal muestra #, Num, Animal y Score según el Top seleccionado.",
+                "notas": "",
+            })
         dialog = tk.Toplevel(self)
         dialog.title(f"Info: {metodo}")
         dialog.geometry("520x420")

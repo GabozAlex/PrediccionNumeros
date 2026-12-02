@@ -8,7 +8,7 @@ from ui.style import apply_scrolledtext_style, center_window
 
 
 class ProgressDialog:
-    def __init__(self, parent, title, task_func, args=()):
+    def __init__(self, parent, title, task_func, args=(), on_done=None):
         self.parent = parent
         self.dialog = tk.Toplevel(parent)
         self.dialog.title(title)
@@ -37,6 +37,8 @@ class ProgressDialog:
                 safe_insert(traceback.format_exc())
             finally:
                 safe_insert("\nProceso completado.\nPuede cerrar esta ventana.")
+                if on_done is not None:
+                    self.dialog.after(0, on_done)
 
         t = threading.Thread(target=wrapper, daemon=True)
         t.start()
