@@ -9,4 +9,6 @@ scikit-learn>=1.2
 xgboost>=1.7
 lightgbm>=4.0
 pytest>=7.0
+# Opcional: modelo CatBoost (se omite de la UI si no está instalado)
+# catboost>=1.2
 # Nota: en algunos sistemas Tkinter se instala por el paquete del SO (python3-tk).

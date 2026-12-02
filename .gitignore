@@ -20,3 +20,6 @@ Thumbs.db
 # Entornos virtuales
 venv/
 env/
+.venv/
+# Salida de CatBoost
+catboost_info/
