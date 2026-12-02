@@ -41,7 +41,7 @@
 - [x] `train_all.py` con `--modelos`, `--loteria`, `--listar` y menú interactivo.
 - [x] `modelos_disponibles()` oculta modelos con dependencias ausentes.
 
-### Fase 2 — Modelos nuevos ✅ (CatBoost pendiente de instalar)
+### Fase 2 — Modelos nuevos ✅ (CatBoost evaluado y retirado)
 
 - [x] `random_forest`
 - [x] `extra_trees`
