@@ -94,12 +94,6 @@ def _build_knn():
     return KNeighborsClassifier(n_neighbors=25, weights='uniform', n_jobs=-1)
 
 
-def _build_catboost():
-    from catboost import CatBoostClassifier
-    return CatBoostClassifier(iterations=300, depth=6, learning_rate=0.08,
-                              loss_function='MultiClass', random_seed=42, verbose=False)
-
-
 MODEL_REGISTRY = {
     'random_forest': {'label': 'Random Forest', 'builder': _build_random_forest, 'requires': 'sklearn'},
     'extra_trees': {'label': 'Extra Trees', 'builder': _build_extra_trees, 'requires': 'sklearn'},
@@ -108,8 +102,11 @@ MODEL_REGISTRY = {
     'hist_gradient_boosting': {'label': 'HistGradientBoosting', 'builder': _build_hist_gradient_boosting, 'requires': 'sklearn'},
     'logistic_regression': {'label': 'Regresión Logística', 'builder': _build_logistic_regression, 'requires': 'sklearn'},
     'knn': {'label': 'KNN', 'builder': _build_knn, 'requires': 'sklearn'},
-    'catboost': {'label': 'CatBoost', 'builder': _build_catboost, 'requires': 'catboost'},
 }
+
+# CatBoost se retiró del registry (2026-12-01): 67,55 % de Top-25 ≈ azar y obligaba a
+# mantener un venv aparte. Ver RUTA_MEJORAS_ML.md, Etapa E.5. El código quedó en el
+# historial de git por si se quiere recuperar.
 
 
 def modelos_disponibles():
@@ -302,8 +299,16 @@ class MLModelHandler:
         )
         metricas['features'] = self.numeric_features + self.categorical_features
         metricas['clases'] = [int(c) for c in le_y.classes_]
+
+        hasta = None
+        for columna in ('Timestamp', 'Fecha'):
+            if columna in datos.columns:
+                hasta = pd.to_datetime(datos[columna], errors='coerce').max()
+                break
+
         self.guardar_modelo(pipeline, le_y, metricas, nombre_modelo,
-                            features=self.numeric_features + self.categorical_features)
+                            features=self.numeric_features + self.categorical_features,
+                            entrenado_hasta=hasta)
         return pipeline, metricas
 
     # -- Compatibilidad: métodos por modelo ---------------------------------
@@ -336,9 +341,6 @@ class MLModelHandler:
 
     def knn_optimizado(self, datos):
         return self._entrenar_por_registry('knn', datos)
-
-    def catboost_optimizado(self, datos):
-        return self._entrenar_por_registry('catboost', datos)
 
     def entrenar_modelo_con_optimizacion(self, X, Y, tipo_modelo, numeric_features=None, categorical_features=None):
         """Compatibilidad: entrena con búsqueda de hiperparámetros (RF/XGB)."""
@@ -450,7 +452,7 @@ class MLModelHandler:
         return os.path.join(modelo_dir, f"_ultimo_{nombre_modelo}.json")
 
     def guardar_modelo(self, modelo, le_y, metricas, nombre_modelo, modelo_dir=None,
-                       features=None):
+                       features=None, entrenado_hasta=None):
         """Guarda modelo + metadatos con nombre versionado por timestamp."""
         modelo_dir = self._modelo_dir(modelo_dir)
         os.makedirs(modelo_dir, exist_ok=True)
@@ -468,6 +470,7 @@ class MLModelHandler:
             'le_y': le_y,
             'features': list(features) if features is not None
                         else (self.numeric_features + self.categorical_features),
+            'entrenado_hasta': str(entrenado_hasta) if entrenado_hasta is not None else None,
             'config': self.config,
             'timestamp': datetime.now().isoformat(),
         }
@@ -533,6 +536,28 @@ class MLModelHandler:
             except Exception as e:
                 self.logger.error(f"Error cargando {modelo_path}: {e}")
         return None
+
+    def info_modelo(self, nombre_modelo):
+        """Metadatos del modelo vigente sin cargar el pipeline; None si no hay o está viejo."""
+        modelo_dir = self._modelo_dir()
+        puntero = self._puntero_path(modelo_dir, nombre_modelo)
+        if not os.path.exists(puntero):
+            return None
+        try:
+            with open(puntero, encoding='utf-8') as fh:
+                version = json.load(fh).get('version')
+            meta_path = os.path.join(modelo_dir, f"{nombre_modelo}_{version}_meta.pkl")
+            if not os.path.exists(meta_path):
+                return None
+            meta = joblib.load(meta_path)
+            guardadas = meta.get('features')
+            actuales = list(self.numeric_features) + list(self.categorical_features)
+            if guardadas and list(guardadas) != actuales:
+                return None
+            return meta
+        except Exception as e:
+            self.logger.error(f"Error leyendo metadatos de {nombre_modelo}: {e}")
+            return None
 
     def cargar_ultimo_modelo(self, tipo_modelo):
         """Compatibilidad: devuelve solo el pipeline."""

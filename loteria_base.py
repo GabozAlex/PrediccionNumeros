@@ -391,11 +391,6 @@ class Loteria:
             raise RuntimeError('MLModelHandler no disponible')
         return self.ml_handler.knn_optimizado(datos)
 
-    def catboost_optimizado(self, datos):
-        if self.ml_handler is None:
-            raise RuntimeError('MLModelHandler no disponible')
-        return self.ml_handler.catboost_optimizado(datos)
-
     # -- API de ML genérica (por nombre de modelo) --------------------------
 
     def modelos_ml_disponibles(self):
@@ -418,6 +413,12 @@ class Loteria:
         if self.ml_handler is None:
             return None
         return self.ml_handler.cargar_modelo_entrenado(nombre_modelo)
+
+    def info_modelo(self, nombre_modelo):
+        """Metadatos del modelo (incluye `entrenado_hasta`); None si no existe o está viejo."""
+        if self.ml_handler is None:
+            return None
+        return self.ml_handler.info_modelo(nombre_modelo)
 
     def construir_features_siguiente(self, datos, timestamp=None):
         """Fila de features para predecir el PRÓXIMO sorteo.
@@ -559,6 +560,7 @@ class Loteria:
             'combinado_con_markov': bool(combinar_markov),
             'alpha': float(alpha) if combinar_markov else None,
             'metricas': meta.get('metricas', {}),
+            'entrenado_hasta': meta.get('entrenado_hasta'),
         }
 
 

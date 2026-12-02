@@ -30,7 +30,7 @@ _names = [
     'guardar_modelo', 'cargar_modelo', 'cargar_ultimo_modelo',
     'random_forest_optimizado', 'xgboost_optimizado', 'lightgbm_optimizado',
     'extra_trees_optimizado', 'hist_gradient_boosting_optimizado',
-    'logistic_regression_optimizado', 'knn_optimizado', 'catboost_optimizado',
+    'logistic_regression_optimizado', 'knn_optimizado',
     'entrenar_modelo', 'predecir_con_modelo', 'modelos_ml_disponibles',
     'construir_features_siguiente', 'entrenar_y_evaluar',
     'evaluacion_estrategia_frecuencia',

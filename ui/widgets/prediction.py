@@ -118,6 +118,14 @@ class PredictionTab(ttk.Frame):
         self.btn_info.pack(side="left", padx=5)
         ToolTip(self.btn_info, "Explica qué hace el método seleccionado y cómo se interpreta la tabla.")
 
+        self.btn_comparar = ttk.Button(row1, text="⚖️ Comparar", command=self._comparar_metodos)
+        self.btn_comparar.pack(side="left", padx=5)
+        ToolTip(self.btn_comparar, "Enfrenta dos métodos sobre los mismos datos: coincidencias en el Top y Scores lado a lado.")
+
+        self.btn_reentrenar = ttk.Button(row1, text="♻️ Reentrenar", command=self._reentrenar_ml)
+        self.btn_reentrenar.pack(side="left", padx=5)
+        ToolTip(self.btn_reentrenar, "Vuelve a entrenar con todo el historial el modelo ML del método seleccionado.")
+
         self.lbl_ultimo = ttk.Label(main_frame, text="", style="Small.TLabel", anchor="w", wraplength=900)
         self.lbl_ultimo.pack(fill="x", pady=(0, 5))
         try:
@@ -145,6 +153,13 @@ class PredictionTab(ttk.Frame):
         self.tree_resultados.configure(yscrollcommand=vsb.set)
         self.tree_resultados.pack(side="left", fill="both", expand=True)
         vsb.pack(side="right", fill="y")
+
+        self.lbl_aviso = ttk.Label(main_frame, text="", style="Muted.TLabel", anchor="w", wraplength=900)
+        self.lbl_aviso.pack(fill="x", pady=(0, 6))
+        try:
+            self.lbl_aviso.bind("<Configure>", lambda e: self.lbl_aviso.configure(wraplength=max(200, e.width - 8)))
+        except Exception:
+            pass
 
         bottom_frame = ttk.Frame(main_frame)
         bottom_frame.pack(fill="x", pady=(0, 5))
@@ -208,27 +223,9 @@ class PredictionTab(ttk.Frame):
                 self.controller.set_status_left(f"{loteria}: {metodo}…")
             except Exception:
                 pass
-            if metodo == "GxHora":
-                data = analizador.generar_prediccion_gxhora(datos, top_k=top_k)
-            elif metodo == "Markov":
-                data = analizador.generar_prediccion_markov(datos, top_k=top_k)
-            elif metodo == "Markov x Hora":
-                data = analizador.generar_prediccion_markov_hora(datos, top_k=top_k)
-            elif metodo == "Markov x Dia":
-                data = analizador.prediccion_markov_dia_semana(datos, top_k=top_k)
-            elif metodo == "Frecuencia x Hora":
-                data = analizador.probabilidad_maxima_por_hora(datos)
-            elif metodo == "Frecuencia Global":
-                data = analizador.frecuencia_global(datos)
-            elif metodo == "Híbrido Inteligente":
-                data = analizador.predecir_hibrido(datos, top_k=top_k)
-            elif metodo in metodos_ml_disponibles():
-                data = self._predecir_ml(analizador, datos, metodo, top_k)
-                if data is None:
-                    self.set_status("Listo")
-                    return
-            else:
-                messagebox.showerror("Error", f"Método desconocido: {metodo}")
+            data = self._calcular_metodo(metodo, analizador, datos, top_k=top_k)
+            if data is None:
+                self.set_status("Listo")
                 return
 
             self.last_prediction_data = data
@@ -248,6 +245,29 @@ class PredictionTab(ttk.Frame):
                 pass
         self.set_status("Listo")
 
+    def _calcular_metodo(self, metodo, analizador, datos, top_k=38, interactivo=True):
+        """Ejecuta un método y devuelve su estructura de predicción.
+
+        `interactivo=False` evita diálogos (por ejemplo, al comparar dos métodos).
+        """
+        if metodo == "GxHora":
+            return analizador.generar_prediccion_gxhora(datos, top_k=top_k)
+        if metodo == "Markov":
+            return analizador.generar_prediccion_markov(datos, top_k=top_k)
+        if metodo == "Markov x Hora":
+            return analizador.generar_prediccion_markov_hora(datos, top_k=top_k)
+        if metodo == "Markov x Dia":
+            return analizador.prediccion_markov_dia_semana(datos, top_k=top_k)
+        if metodo == "Frecuencia x Hora":
+            return analizador.probabilidad_maxima_por_hora(datos)
+        if metodo == "Frecuencia Global":
+            return analizador.frecuencia_global(datos)
+        if metodo == "Híbrido Inteligente":
+            return analizador.predecir_hibrido(datos, top_k=top_k)
+        if metodo in metodos_ml_disponibles():
+            return self._predecir_ml(analizador, datos, metodo, top_k, interactivo=interactivo)
+        raise ValueError(f"Método desconocido: {metodo}")
+
     def _mostrar_prediccion(self, data, top_k=None):
         if not data or 'top' not in data:
             return
@@ -265,8 +285,56 @@ class PredictionTab(ttk.Frame):
             loteria = self.combo_loteria.get()
             txt = f"{loteria} | Último sorteo: {u.get('fecha','')}  {u.get('hora','')}  —  {u.get('animal','')} (#{u.get('num','')})"
             self.lbl_ultimo.configure(text=txt)
+        self._actualizar_aviso(data)
 
-    def _predecir_ml(self, analizador, datos, metodo, top_k):
+    def _actualizar_aviso(self, data):
+        """Aviso de incertidumbre junto al Score: métricas honestas del modelo."""
+        modelo = data.get('modelo')
+        if not modelo:
+            self.lbl_aviso.configure(
+                text="Método estadístico: el Score no es una probabilidad calibrada. "
+                     "Contrasta siempre con el azar (Top-25 ≈ 67,6 % con 37 clases)."
+            )
+            return
+
+        metricas = data.get('metricas') or {}
+        partes = []
+        top25 = metricas.get('top25')
+        base = metricas.get('baseline_top25')
+        if top25 is not None:
+            txt = f"Holdout Top-25 {top25 * 100:.1f} %"
+            if base:
+                delta = (top25 - base) * 100
+                txt += f" vs azar {base * 100:.1f} % ({delta:+.1f} pts)"
+                if delta < 1.8:
+                    txt += "; dentro del ruido (<1,8 pts)"
+                else:
+                    txt += "; un solo holdout no basta para declararlo señal"
+            partes.append(txt)
+        else:
+            partes.append("sin métricas de holdout disponibles")
+
+        hasta = data.get('entrenado_hasta')
+        if hasta:
+            partes.append(f"entrenado hasta {str(hasta)[:10]}")
+            if self._modelo_desactualizado(hasta, data.get('ultimo', {})):
+                partes.append("⚠️ no incluye los últimos sorteos: usa ♻️ Reentrenar")
+
+        self.lbl_aviso.configure(text="⚠️ " + " · ".join(partes) + ".")
+
+    @staticmethod
+    def _modelo_desactualizado(entrenado_hasta, ultimo):
+        try:
+            import pandas as pd
+            hasta = pd.to_datetime(entrenado_hasta, errors='coerce')
+            fecha = pd.to_datetime(ultimo.get('fecha'), errors='coerce')
+            if pd.isna(hasta) or pd.isna(fecha):
+                return False
+            return hasta.normalize() < fecha.normalize()
+        except Exception:
+            return False
+
+    def _predecir_ml(self, analizador, datos, metodo, top_k, interactivo=True):
         """Predice con un modelo ML; si no está entrenado, ofrece entrenarlo."""
         slug = metodos_ml_disponibles().get(metodo)
         if slug is None:
@@ -282,9 +350,13 @@ class PredictionTab(ttk.Frame):
                 slug_base, datos, top_k=top_k, combinar_markov=combinar_markov
             )
         except FileNotFoundError:
-            pass
+            if not interactivo:
+                return None
         except Exception as e:
             messagebox.showerror("Error", f"Error usando el modelo: {e}")
+            return None
+
+        if not interactivo:
             return None
 
         if not messagebox.askyesno(
@@ -304,6 +376,160 @@ class PredictionTab(ttk.Frame):
         )
         return None
 
+    def _reentrenar_ml(self):
+        """Reentrena con todo el historial el modelo ML del método actual."""
+        metodo = self.combo_metodo.get()
+        slug = metodos_ml_disponibles().get(metodo, '')
+        slug_base = slug[:-len('+markov')] if slug.endswith('+markov') else slug
+        if not slug_base:
+            slug_base = 'random_forest'
+
+        loteria = self.combo_loteria.get()
+        analizador = self.controller.get_analizador()
+        if analizador is None:
+            return
+        excel = self.controller.get_excel_path(loteria)
+        if not excel or not self.controller.file_exists(excel):
+            messagebox.showerror("Error", f"Archivo no encontrado: {excel}")
+            return
+
+        if not messagebox.askyesno(
+            "Reentrenar modelo",
+            f"¿Reentrenar '{slug_base}' con todo el historial de {loteria}?\n\n"
+            "Se evaluará en holdout temporal y se guardará una versión nueva. "
+            "El modelo anterior no se borra.",
+        ):
+            return
+
+        try:
+            datos = self.controller.load_data(excel)
+        except Exception as e:
+            messagebox.showerror("Error", f"Error cargando datos: {e}")
+            return
+
+        from ui.dialogs.progress import ProgressDialog
+        self.set_status(f"Reentrenando {slug_base}…")
+        ProgressDialog(
+            self, f"Reentrenando {slug_base}", analizador.entrenar_modelo,
+            args=(slug_base, datos), on_done=self._predecir,
+        )
+
+    def _comparar_metodos(self):
+        """Enfrenta dos métodos sobre los mismos datos en una ventana aparte."""
+        loteria = self.combo_loteria.get()
+        analizador = self.controller.get_analizador()
+        if analizador is None:
+            return
+        excel = self.controller.get_excel_path(loteria)
+        if not excel or not self.controller.file_exists(excel):
+            messagebox.showerror("Error", f"Archivo no encontrado: {excel}")
+            return
+
+        try:
+            self.set_status("Cargando datos para comparar…")
+            datos = self.controller.load_data(excel)
+        except Exception as e:
+            messagebox.showerror("Error", f"Error cargando datos: {e}")
+            return
+        if datos is None or len(datos) < 2:
+            messagebox.showerror("Error", "Datos insuficientes")
+            return
+
+        metodos = METODOS_BASE + list(metodos_ml_disponibles().keys())
+        actual = self.combo_metodo.get()
+        top_k = self._current_top_k()
+
+        dialog = tk.Toplevel(self)
+        dialog.title(f"Comparar métodos — {loteria}")
+        dialog.geometry("820x560")
+        dialog.transient(self)
+        center_window(dialog, self, minsize=(680, 420))
+
+        frm = ttk.Frame(dialog, padding=10)
+        frm.pack(fill="both", expand=True)
+
+        row = ttk.Frame(frm)
+        row.pack(fill="x", pady=(0, 8))
+        ttk.Label(row, text="Método A:").pack(side="left")
+        combo_a = ttk.Combobox(row, values=metodos, state="readonly", width=24)
+        combo_a.pack(side="left", padx=6)
+        if actual in metodos:
+            combo_a.current(metodos.index(actual))
+        elif metodos:
+            combo_a.current(0)
+        ttk.Label(row, text="Método B:").pack(side="left", padx=(12, 0))
+        combo_b = ttk.Combobox(row, values=metodos, state="readonly", width=24)
+        combo_b.pack(side="left", padx=6)
+        if "Markov" in metodos:
+            combo_b.current(metodos.index("Markov"))
+        elif len(metodos) > 1:
+            combo_b.current(1)
+
+        columns = ("#", "Num A", "Animal A", "Score A", "Num B", "Animal B", "Score B", "En B")
+        tree = ttk.Treeview(frm, columns=columns, show="headings", height=16)
+        for col in columns:
+            tree.heading(col, text=col)
+            tree.column(col, width=70 if col != "Animal A" and col != "Animal B" else 120,
+                        anchor="center" if col not in ("Animal A", "Animal B") else "w")
+        tree.pack(fill="both", expand=True)
+
+        resumen = ttk.Label(frm, text="", style="Small.TLabel", anchor="w", wraplength=760)
+        resumen.pack(fill="x", pady=(8, 0))
+
+        def ejecutar():
+            tree.delete(*tree.get_children())
+            try:
+                a = self._calcular_metodo(combo_a.get(), analizador, datos, top_k=38, interactivo=False)
+                b = self._calcular_metodo(combo_b.get(), analizador, datos, top_k=38, interactivo=False)
+            except Exception as e:
+                messagebox.showerror("Error", f"No se pudo comparar: {e}", parent=dialog)
+                return
+            if a is None or b is None:
+                messagebox.showwarning(
+                    "Modelo no entrenado",
+                    "Alguno de los métodos ML no tiene modelo entrenado para esta lotería. "
+                    "Entrénalo primero con ♻️ Reentrenar.",
+                    parent=dialog,
+                )
+                return
+
+            top_a = {it.get('num'): it for it in a.get('top', [])[:top_k]}
+            top_b = {it.get('num'): it for it in b.get('top', [])[:top_k]}
+            nums_b = set(top_b)
+
+            coincidencias = 0
+            mismo_puesto = 0
+            for rank in range(1, top_k + 1):
+                it_a = a.get('top', [])[rank - 1] if rank <= len(a.get('top', [])) else {}
+                it_b = b.get('top', [])[rank - 1] if rank <= len(b.get('top', [])) else {}
+                num_a, num_b = it_a.get('num'), it_b.get('num')
+                en_b = "✓" if num_a in nums_b else ""
+                if num_a in nums_b:
+                    coincidencias += 1
+                if num_a == num_b:
+                    mismo_puesto += 1
+                tree.insert('', 'end', values=(
+                    rank,
+                    num_a if num_a is not None else '',
+                    it_a.get('animal', ''),
+                    it_a.get('score', ''),
+                    num_b if num_b is not None else '',
+                    it_b.get('animal', ''),
+                    it_b.get('score', ''),
+                    en_b,
+                ))
+
+            pct = (coincidencias / top_k * 100) if top_k else 0
+            resumen.configure(
+                text=f"Top-{top_k}: {coincidencias}/{top_k} números de A están también en B "
+                     f"({pct:.0f} %); {mismo_puesto} coinciden en el mismo puesto. "
+                     "Un solapamiento alto no implica acierto: compara ambos contra el azar."
+            )
+            self.set_status("Comparación lista")
+
+        ttk.Button(row, text="Comparar", command=ejecutar, style="Accent.TButton").pack(side="left", padx=(12, 0))
+        ejecutar()
+
     def _mostrar_info_metodo(self):
         metodo = self.combo_metodo.get() or "?"
         if metodo.startswith("ML + Markov"):
@@ -313,22 +539,23 @@ class PredictionTab(ttk.Frame):
                             "del modelo Random Forest entrenado y la probabilidad de transición de "
                             "Markov(1) desde el último resultado. Peso 50/50 por defecto.",
                 "como_se_muestra": "Tabla: #, Num, Animal y Score (probabilidad combinada %).",
-                "notas": "El ensemble suele mejorar el Top-25 frente al modelo solo, pero rara vez "
-                         "supera de forma estable a Markov por sí mismo. Compara siempre contra el "
-                         "azar (25/38 ≈ 65,8 %).",
+                "notas": "El ensemble suele acercar el modelo a Markov más que superarlo. Con el "
+                         "conjunto limpio de 11 features, su intervalo de confianza al 95 % se "
+                         "solapa con el de Markov. Compara siempre contra el azar (25/37 ≈ 67,6 %).",
             }
         elif metodo.startswith("ML: "):
             info = {
                 "titulo": metodo,
                 "que_hace": "Usa un modelo de Machine Learning entrenado con el historial: "
-                            "aprende la relación entre las features del sorteo anterior "
-                            "(número previo, medias móviles, hora, día, color/paridad previos…) "
+                            "aprende la relación entre las 11 features del sorteo anterior "
+                            "(número previo, lags, media/desviación de 5, color/paridad/grupo previos) "
                             "y el animal que sale después. Devuelve una probabilidad por animal.",
                 "como_se_muestra": "Tabla: #, Num, Animal y Score (probabilidad estimada %). "
                                    "El top se ordena de mayor a menor probabilidad.",
                 "notas": "Las métricas del modelo (Top-25 y logloss) se calculan con walk-forward: "
-                         "siempre sobre sorteos posteriores a los de entrenamiento. Compara el "
-                         "Top-25 con el azar (25/38 ≈ 65,8 %); si no lo supera, el modelo no aporta.",
+                         "siempre sobre sorteos posteriores a los de entrenamiento. En esta lotería "
+                         "ningún modelo separa su IC del 95 % del de Markov. Compara el Top-25 con "
+                         "el azar (25/37 ≈ 67,6 %); si no lo supera con holgura, no aporta.",
             }
         else:
             info = METODO_INFO.get(metodo, {
@@ -423,6 +650,7 @@ class PredictionTab(ttk.Frame):
     def _limpiar(self):
         self._limpiar_tree()
         self.lbl_ultimo.configure(text="")
+        self.lbl_aviso.configure(text="")
         self.last_prediction_data = None
         self.set_status("Listo")
 
