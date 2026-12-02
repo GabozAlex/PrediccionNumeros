@@ -26,18 +26,30 @@ from datetime import datetime
 SAFE_NUMERIC_FEATURES = [
     'Num_Int_Prev',
     'Lag_2_Num', 'Lag_12_Num', 'Lag_24_Num', 'Dif_Num_2',
-    'Media_5_N', 'Std_5_N', 'Media_Movil_5', 'Std_Movil_5',
-    'Posicion_Previo',
-    'Hora_Num', 'Dia_Semana', 'Mes', 'Es_Fin_Semana',
-    'Hora_Sin', 'Hora_Cos', 'Dia_Sin', 'Dia_Cos', 'Mes_Sin', 'Mes_Cos',
-    'Dif_Ciclica_N_Prev', 'Racha_Num_Prev',
+    'Media_5_N', 'Std_5_N',
+    'Dif_Ciclica_N_Prev',
 ]
 
 SAFE_CATEGORICAL_FEATURES = [
     'Color_Previo', 'Paridad_Previo', 'Grupo_Ruleta_Previo',
-    'Repite_Animal_Prev', 'Mismo_Animal_3_Sorteos_Prev',
-    'Repite_Num_Prev', 'Mismo_Num_3_Prev',
 ]
+
+# Conjunto reducido tras la ablación de la Etapa B (ver RUTA_MEJORAS_ML.md).
+# Se midió en walk-forward sobre La Granjita (3 folds, Top-25):
+#   - 29 features originales .......... RF 69,62 % · ET 70,11 %
+#   - 11 features (este conjunto) ...... RF 69,92 % · ET 70,11 %
+#   - 48 features (con las nuevas) ..... RF 68,33 % · ET 68,19 %   ← peor
+# Columnas retiradas y motivo:
+#   - Calendario (Hora_Num, Dia_Semana, Mes, Es_Fin_Semana y los 6 sin/cos):
+#     quitarlo sube el Top-25 (ET 68,58 → 70,11) y volver a ponerlo lo baja (67,97).
+#     En un sorteo justo la hora o el mes no pueden influir: era ruido.
+#   - Mismo_Num_3_Prev: 0 en el 100 % de las filas.
+#   - Racha_Num_Prev: 1 en el 99,1 % de las filas.
+#   - Repite_Num_Prev / Repite_Animal_Prev / Mismo_Animal_3_Sorteos_Prev: < 1 % de casos.
+#   - Media_Movil_5 / Std_Movil_5: correlación 0,86 con Media_5_N / Std_5_N.
+#   - Posicion_Previo: duplica Num_Int_Prev (Numero == Num_Int en el 97,6 %).
+#   - Lags 3/6/36/84, ventanas 10/20/50, diversidad, rachas y stats lag-1:
+#     ningún grupo superó la base limpia; se descartaron.
 
 
 # ---------------------------------------------------------------------------
@@ -472,9 +484,15 @@ class MLModelHandler:
         return joblib.load(modelo_path)
 
     def cargar_modelo_entrenado(self, nombre_modelo):
-        """Carga (pipeline, metadatos) usando el puntero; None si no existe."""
+        """Carga (pipeline, metadatos) usando el puntero; None si no existe.
+
+        Si el modelo guardado se entrenó con otro conjunto de features (por ejemplo,
+        antes de una limpieza), se ignora: predecir con él daría un error de forma.
+        El llamador lo trata como "no entrenado" y puede reentrenarlo.
+        """
         modelo_dir = self._modelo_dir()
         puntero = self._puntero_path(modelo_dir, nombre_modelo)
+        features_actuales = list(self.numeric_features) + list(self.categorical_features)
 
         versiones = []
         if os.path.exists(puntero):
@@ -501,8 +519,16 @@ class MLModelHandler:
             if not os.path.exists(modelo_path):
                 continue
             try:
-                pipeline = joblib.load(modelo_path)
                 meta = joblib.load(meta_path) if os.path.exists(meta_path) else {}
+                guardadas = meta.get('features')
+                if guardadas and list(guardadas) != features_actuales:
+                    self.logger.warning(
+                        f"Modelo {nombre_modelo} ({version}) desactualizado: "
+                        f"{len(guardadas)} features guardadas vs {len(features_actuales)} actuales. "
+                        "Se ignora; hay que reentrenar."
+                    )
+                    continue
+                pipeline = joblib.load(modelo_path)
                 return pipeline, meta
             except Exception as e:
                 self.logger.error(f"Error cargando {modelo_path}: {e}")

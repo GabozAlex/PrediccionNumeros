@@ -289,7 +289,8 @@ class PredictionTab(ttk.Frame):
 
         if not messagebox.askyesno(
             "Modelo no entrenado",
-            f"No hay un modelo '{slug_base}' entrenado para esta lotería.\n\n"
+            f"No hay un modelo '{slug_base}' entrenado para esta lotería "
+            "con el conjunto de features actual (o quedó desactualizado).\n\n"
             "¿Entrenarlo ahora? Se ejecuta en segundo plano y, al terminar, "
             "la predicción se recalcula sola."
         ):

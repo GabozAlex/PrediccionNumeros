@@ -506,7 +506,8 @@ class Loteria:
         cargado = self.ml_handler.cargar_modelo_entrenado(nombre_modelo)
         if cargado is None:
             raise FileNotFoundError(
-                f"No hay modelo '{nombre_modelo}' entrenado para {self.config.get('nombre')}. "
+                f"No hay un modelo '{nombre_modelo}' entrenado con el conjunto de features "
+                f"actual para {self.config.get('nombre')} (puede haber quedado desactualizado). "
                 "Entrénalo primero."
             )
         pipeline, meta = cargado
