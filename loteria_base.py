@@ -329,6 +329,17 @@ class Loteria:
         df['Lift_Dia'] = lift_dia_vals
         df['Freq_Dia_Num'] = freq_dia_num_vals
 
+        # --- Versiones rezagadas (lag-1) para ML sin fuga de datos ---
+        # Dif_Ciclica_N, Repite_Num, Racha_Num, etc. se calculan con el resultado
+        # del propio sorteo; para predecir hay que usarlas con un sorteo de retraso.
+        df['Dif_Ciclica_N_Prev'] = df['Dif_Ciclica_N'].shift(1)
+        df['Repite_Num_Prev'] = df['Repite_Num'].shift(1)
+        df['Mismo_Num_3_Prev'] = df['Mismo_Num_3'].shift(1)
+        df['Racha_Num_Prev'] = df['Racha_Num'].shift(1)
+        df['Repite_Animal_Prev'] = df['Repite_Animal'].shift(1)
+        df['Mismo_Animal_3_Sorteos_Prev'] = df['Mismo_Animal_3_Sorteos'].shift(1)
+
+
         try:
             self.logger.info(f"Caracteristicas avanzadas anadidas: {len(df.columns)} features totales")
         except Exception:
@@ -359,6 +370,196 @@ class Loteria:
         if self.ml_handler is None:
             raise RuntimeError('MLModelHandler no disponible')
         return self.ml_handler.lightgbm_optimizado(datos)
+
+    def extra_trees_optimizado(self, datos):
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.extra_trees_optimizado(datos)
+
+    def hist_gradient_boosting_optimizado(self, datos):
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.hist_gradient_boosting_optimizado(datos)
+
+    def logistic_regression_optimizado(self, datos):
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.logistic_regression_optimizado(datos)
+
+    def knn_optimizado(self, datos):
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.knn_optimizado(datos)
+
+    def catboost_optimizado(self, datos):
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        return self.ml_handler.catboost_optimizado(datos)
+
+    # -- API de ML genérica (por nombre de modelo) --------------------------
+
+    def modelos_ml_disponibles(self):
+        """{slug: etiqueta} de los modelos con dependencias instaladas."""
+        if self.ml_handler is None:
+            return {}
+        from loteria_ml import modelos_disponibles
+        return modelos_disponibles()
+
+    def entrenar_modelo(self, nombre_modelo, datos):
+        """Entrena y guarda un modelo del registry con evaluación temporal."""
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+        if 'Num_Int_Prev' not in datos.columns:
+            datos = self.agregar_caracteristicas_avanzadas(datos)
+        pipeline, metricas = self.ml_handler.entrenar_y_evaluar(nombre_modelo, datos)
+        return pipeline, metricas
+
+    def cargar_modelo_entrenado(self, nombre_modelo):
+        if self.ml_handler is None:
+            return None
+        return self.ml_handler.cargar_modelo_entrenado(nombre_modelo)
+
+    def construir_features_siguiente(self, datos, timestamp=None):
+        """Fila de features para predecir el PRÓXIMO sorteo.
+
+        Se añade una fila ficticia al final (resultado desconocido) y se recalculan
+        las features: como todas las de `SAFE_*_FEATURES` dependen solo de sorteos
+        anteriores, la última fila resultante es exactamente el vector a predecir.
+        """
+        from loteria_ml import SAFE_NUMERIC_FEATURES, SAFE_CATEGORICAL_FEATURES
+
+        df = datos.copy()
+        if 'Timestamp' in df.columns:
+            df['Timestamp'] = pd.to_datetime(df['Timestamp'], errors='coerce')
+            df = df.sort_values('Timestamp').reset_index(drop=True)
+
+        if 'Num_Int_Prev' not in df.columns:
+            df = self.agregar_caracteristicas_avanzadas(df)
+
+        ultimo = df.iloc[-1]
+        ts_last = pd.to_datetime(ultimo.get('Timestamp'))
+        if timestamp is None:
+            # Heurística: siguiente franja del último día; si ya era la última, mañana.
+            dias = pd.to_datetime(df['Timestamp']).dt.normalize()
+            ultimo_dia = df[dias == dias.iloc[-1]]
+            horas = sorted(ultimo_dia['Hora'].astype(str).unique())
+            h_last = str(ultimo.get('Hora'))
+            if horas and h_last in horas and horas.index(h_last) + 1 < len(horas):
+                timestamp = pd.Timestamp(f"{ts_last.date()} {horas[horas.index(h_last) + 1]}")
+            elif horas:
+                timestamp = pd.Timestamp(f"{(ts_last + pd.Timedelta(days=1)).date()} {horas[0]}")
+            else:
+                timestamp = ts_last + pd.Timedelta(hours=1)
+        timestamp = pd.to_datetime(timestamp)
+
+        fila = {c: ultimo.get(c) for c in df.columns}
+        fila.update({
+            'Fecha': timestamp,
+            'Timestamp': timestamp,
+            'Hora': timestamp.strftime('%H:%M:%S'),
+            'Solo_hora': timestamp.strftime('%I:%M %p').strip(),
+            'Hora_Sorteo': timestamp.strftime('%H:%M:%S').zfill(8),
+            'Animal': '',
+            'Animal_Previo': ultimo.get('Animal'),
+            'Numero': np.nan,
+            'Num_Int': np.nan,
+        })
+
+        con_futuro = pd.concat([df, pd.DataFrame([fila])], ignore_index=True)
+        con_futuro = self.agregar_caracteristicas_avanzadas(con_futuro)
+        columnas = list(SAFE_NUMERIC_FEATURES) + list(SAFE_CATEGORICAL_FEATURES)
+        return con_futuro.iloc[[-1]][columnas].reset_index(drop=True)
+
+    def _combinar_con_markov(self, datos, vector_ml, alpha=0.5):
+        """Promedio de la distribución ML con la de Markov(1) del último sorteo."""
+        n_total = len(vector_ml)
+        ultimo = int(datos.iloc[-1]['Num_Int'])
+        trans_prob, _ = self._transiciones_markov(datos)
+
+        marcador = np.zeros(n_total, dtype=float)
+        for n in range(n_total):
+            marcador[n] = trans_prob.get((ultimo, n), 0.0)
+        if marcador.sum() == 0:
+            marcador = np.ones(n_total, dtype=float)
+        marcador = marcador / marcador.sum()
+
+        vector = np.asarray(vector_ml, dtype=float)
+        if vector.sum() <= 0:
+            vector = np.ones(n_total, dtype=float) / n_total
+        vector = vector / vector.sum()
+
+        combinado = alpha * vector + (1.0 - alpha) * marcador
+        return combinado / combinado.sum()
+
+    def predecir_con_modelo(self, nombre_modelo, datos, top_k=25, combinar_markov=False, alpha=0.5):
+        """Predicción del próximo sorteo con un modelo ya entrenado.
+
+        Si `combinar_markov=True`, promedia las probabilidades del modelo con la
+        distribución de transiciones de Markov(1) del último resultado.
+
+        Devuelve la misma estructura que los métodos estadísticos:
+        {'top': [...], 'ultimo': {...}, 'modelo': ..., 'metricas': ...}
+        """
+        if self.ml_handler is None:
+            raise RuntimeError('MLModelHandler no disponible')
+
+        cargado = self.ml_handler.cargar_modelo_entrenado(nombre_modelo)
+        if cargado is None:
+            raise FileNotFoundError(
+                f"No hay modelo '{nombre_modelo}' entrenado para {self.config.get('nombre')}. "
+                "Entrénalo primero."
+            )
+        pipeline, meta = cargado
+
+        if 'Num_Int_Prev' not in datos.columns:
+            datos = self.agregar_caracteristicas_avanzadas(datos)
+
+        X_next = self.construir_features_siguiente(datos)
+        proba = pipeline.predict_proba(X_next)[0]
+        le_y = meta.get('le_y')
+
+        # Vector por número (0..max_numero) para poder combinar con Markov
+        n_total = int(self.config.get('max_numero', 37)) + 1
+        vector = np.zeros(n_total, dtype=float)
+        if le_y is not None:
+            for valor, p in zip(le_y.classes_, proba):
+                idx = int(valor)
+                if 0 <= idx < n_total:
+                    vector[idx] = float(p)
+        else:
+            vector[:len(proba)] = proba
+
+        if combinar_markov:
+            vector = self._combinar_con_markov(datos, vector, alpha)
+
+        indices = np.argsort(-vector)[:top_k]
+        pares = [(int(i), float(vector[i])) for i in indices]
+
+        top = []
+        for rank, (num, prob) in enumerate(pares, 1):
+            animal = self.num_int_a_animal.get(int(num), '?')
+            top.append({
+                'rank': rank,
+                'num': int(num),
+                'animal': animal,
+                'score': round(float(prob) * 100, 2),
+            })
+
+        ultimo = datos.iloc[-1]
+        return {
+            'top': top,
+            'ultimo': {
+                'fecha': str(ultimo.get('Fecha', '')),
+                'hora': str(ultimo.get('Hora', '')),
+                'animal': str(ultimo.get('Animal', '')),
+                'num': int(ultimo.get('Num_Int', -1)) if pd.notna(ultimo.get('Num_Int')) else '',
+            },
+            'modelo': nombre_modelo,
+            'combinado_con_markov': bool(combinar_markov),
+            'alpha': float(alpha) if combinar_markov else None,
+            'metricas': meta.get('metricas', {}),
+        }
+
 
     def _add_markov_hora_hit(self, df, i, prev_state, actual, num_real, trans_h, total_h, trans_prob=None, trans_total=None):
         hp = prev_state['Hora']
