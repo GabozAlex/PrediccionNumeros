@@ -3,6 +3,9 @@
 Documento de referencia sobre los datos de entrada, las features y el reparto temporal.
 Todos los números están medidos sobre los Excel actuales del repositorio.
 
+> **Actualizado 2026-12-01** tras la limpieza de la Etapa B: el conjunto pasó de 29 a
+> **11 features** porque el resto no aportaba (ver ablación en la sección 4).
+
 ## 1. Origen de los datos
 
 Un archivo Excel por lotería en `data/`, con columnas `Fecha`, `Hora`, `Animal`, `Numero`.
@@ -27,7 +30,8 @@ Las filas son **sorteos**, no días. La Granjita tiene 12 sorteos diarios.
 5. `Num_Int` = mapeo fijo animal → entero:
    - `DELFIN = 0`, `BALLENA = 37`, el resto 1–36 según `ANIMALES_38`.
    - Animales sin mapeo se descartan (en La Granjita aparece `ZEBRA`).
-6. `agregar_caracteristicas_avanzadas()` calcula todas las features.
+6. `agregar_caracteristicas_avanzadas()` calcula todas las columnas derivadas. El modelo
+   **solo consume las 11 de `SAFE_*_FEATURES`**.
 
 ### Ejemplo medido: La Granjita
 
@@ -35,7 +39,7 @@ Las filas son **sorteos**, no días. La Granjita tiene 12 sorteos diarios.
 - Registros útiles para ML: **10.104** (se pierden los primeros 24 por `Lag_24_Num`)
 - Clases presentes: **37 de 38**. Falta el número **23**.
 - Nulos en la matriz de features: **0**.
-- Matriz `X`: 10.104 × 29 · **2,2 MB** en memoria.
+- Matriz `X`: 10.104 × **11** · ~1 MB en memoria.
 
 ## 3. Variable objetivo (`y`)
 
@@ -48,50 +52,66 @@ Las filas son **sorteos**, no días. La Granjita tiene 12 sorteos diarios.
 
 El modelo es **clasificación multiclase** (37 salidas), no regresión.
 
-## 4. Features (29 en total)
+## 4. Features (11 en total)
 
 Todas son **causales**: dependen solo de sorteos anteriores. Si una feature usara el resultado
 del sorteo que se quiere predecir, sería fuga de datos.
 
-### Numéricas (22)
+### Numéricas (8)
 
 | Columna | Qué es |
 |---|---|
 | `Num_Int_Prev` | número del sorteo anterior |
-| `Lag_2_Num`, `Lag_12_Num`, `Lag_24_Num` | número de hace 2, 12 y 24 sorteos |
+| `Lag_2_Num`, `Lag_12_Num`, `Lag_24_Num` | número de hace 2 sorteos, de ayer a la misma hora y de anteayer |
 | `Dif_Num_2` | `Num_Int_Prev − Lag_2_Num` |
 | `Media_5_N`, `Std_5_N` | media y desviación de los últimos 5 números |
-| `Media_Movil_5`, `Std_Movil_5` | media y desviación de los últimos 5 `Numero` |
-| `Posicion_Previo` | `Numero` del sorteo anterior |
-| `Hora_Num` | hora del sorteo (0–23) |
-| `Dia_Semana` | 0 = lunes … 6 = domingo |
-| `Mes` | mes (1–12) |
-| `Es_Fin_Semana` | 0/1 |
-| `Hora_Sin`, `Hora_Cos` | codificación cíclica de la hora |
-| `Dia_Sin`, `Dia_Cos` | codificación cíclica del día |
-| `Mes_Sin`, `Mes_Cos` | codificación cíclica del mes |
 | `Dif_Ciclica_N_Prev` | diferencia cíclica del sorteo **anterior** |
-| `Racha_Num_Prev` | racha de repeticiones del sorteo **anterior** |
 
-### Categóricas (7, one-hot)
+### Categóricas (3, one-hot)
 
 | Columna | Valores |
 |---|---|
 | `Color_Previo` | 0 verde, 1 rojo, 2 negro (ruleta americana) |
 | `Paridad_Previo` | 0 especial, 1 par, 2 impar |
 | `Grupo_Ruleta_Previo` | 0: 0–9, 1: 10–19, 2: 20–29, 3: 30+ |
-| `Repite_Animal_Prev` | 0/1 — el sorteo anterior repitió animal |
-| `Mismo_Animal_3_Sorteos_Prev` | 0/1 — tres animales iguales seguidos |
-| `Repite_Num_Prev` | 0/1 — el sorteo anterior repitió número |
-| `Mismo_Num_3_Prev` | 0/1 — tres números iguales seguidos |
 
-`OneHotEncoder(handle_unknown='ignore')` convierte las 7 categóricas en ~18 columnas, así que el
-modelo recibe unas ~40 entradas reales.
+`OneHotEncoder(handle_unknown='ignore')` convierte las 3 categóricas en ~8 columnas, así que el
+modelo recibe unas ~16 entradas reales.
+
+### Por qué solo 11: la ablación
+
+Todo se midió en walk-forward (3 folds, La Granjita) con `ml_eval.py --excluir`.
+
+| Conjunto | Features | RF Top-25 | ET Top-25 |
+|---|---:|---:|---:|
+| Original | 29 | 69,62 % | 70,11 % |
+| Con las nuevas (lags, ventanas, diversidad, rachas, stats) | 48 | 68,33 % | 68,19 % |
+| **Limpio (actual)** | **11** | **69,92 %** | **70,11 %** |
+| Sin categóricas | 8 | 69,41 % | 68,99 % |
+| Sin `Dif_Ciclica_N_Prev` | 10 | 70,42 % | 70,09 % |
+| Sin `Media_5_N`/`Std_5_N` | 9 | 69,45 % | 69,32 % |
+| Sin lags 12/24 | 9 | 69,93 % | 69,01 % |
+| Limpio + calendario | 21 | 68,75 % | 68,58 % |
+
+Conclusión: **más features no ayudó**. El conjunto de 11 es el que mejor rinde con menos ruido.
+Ninguna diferencia supera el umbral de 1,8 puntos (2 errores estándar).
+
+### Columnas retiradas y motivo
+
+| Columna(s) | Motivo |
+|---|---|
+| `Hora_Num`, `Dia_Semana`, `Mes`, `Es_Fin_Semana`, `Hora_Sin/Cos`, `Dia_Sin/Cos`, `Mes_Sin/Cos` | Quitarlas **sube** el Top-25 (ET 68,58 → 70,11) y volver a ponerlas lo baja (67,97). En un sorteo justo la hora o el mes no pueden influir: era ruido. |
+| `Mismo_Num_3_Prev` | 0 en el 100 % de las filas |
+| `Racha_Num_Prev` | 1 en el 99,1 % de las filas |
+| `Repite_Num_Prev`, `Repite_Animal_Prev`, `Mismo_Animal_3_Sorteos_Prev` | < 1 % de casos |
+| `Media_Movil_5`, `Std_Movil_5` | Correlación 0,86 con `Media_5_N`/`Std_5_N`; `Numero` == `Num_Int` en el 97,6 % |
+| `Posicion_Previo` | Duplica `Num_Int_Prev` |
+| Lags 3/6/36/84, ventanas 10/20/50, `N_Distintos_*`, `Entropia_20`, `Racha_*`, `Gap_Num_Prev`, `Freq_10_Prev`, `Prob_Trans_Prev` | Ningún grupo superó la base limpia en la ablación |
 
 ### Excluidas por fuga de datos
 
-Estas columnas existen en el DataFrame pero **no se usan**, porque su valor depende del resultado
-del propio sorteo:
+Estas columnas existen en el DataFrame pero **no se usan**, porque su valor depende del
+resultado del propio sorteo:
 
 `Dif_Ciclica_N`, `Diferencia_Ciclica`, `Repite_Num`, `Mismo_Num_3`, `Racha_Num`,
 `Repite_Animal`, `Mismo_Animal_3_Sorteos`, `Prob_Trans_Markov`, `Prob_Hist_Hora`,
@@ -99,13 +119,16 @@ del propio sorteo:
 `Sorteos_Desde_Aparicion`, `Gap_Num`, `Lift_Dia`, `Freq_Dia_Num`, `Color_Numero`,
 `Paridad_Numero`, `Grupo_Ruleta`.
 
+Todas se usan, cuando aplica, en versión `_Prev` (lag-1).
+
 ## 5. Reparto temporal (sin shuffle)
 
 - Se ordena por `Timestamp` y se corta **por posición**: 75 % train / 25 % test.
 - El test siempre es **posterior** al train.
 - Las métricas que se muestran salen del test.
 - Después se **reentrena con el 100 %** del histórico: ese es el modelo que predice.
-- `ml_eval.py` va más allá: 3 folds expansivos por fecha, con test no solapado.
+- `ml_eval.py` va más allá: 3 folds expansivos por fecha, con test no solapado, e **intervalos
+  de confianza al 95 %** por block bootstrap de días (no de filas).
 
 ## 6. Cómo se construye la fila del próximo sorteo
 
@@ -127,6 +150,10 @@ modelos/<lotería>/_ultimo_<modelo>.json
 
 El `_meta.pkl` guarda `le_y` (mapa índice → animal), la lista de features, las métricas de holdout
 y la fecha. `modelos/` está en `.gitignore`: son locales.
+
+**Modelos desactualizados:** al cargar, `cargar_modelo_entrenado()` compara la lista de features
+guardada con la actual. Si no coincide (por ejemplo, un `.pkl` de antes de la limpieza), lo
+**ignora** y la UI ofrece reentrenar, en vez de fallar con un error de forma.
 
 ## 8. CatBoost
 

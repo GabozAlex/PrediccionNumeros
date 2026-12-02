@@ -5,8 +5,8 @@
 > Este documento es la **hoja de ruta viva**: lo que falta, en qué orden y con qué criterio
 > se decide si algo se queda o se revierte.
 >
-> **Estado:** propuesta aprobada pendiente de ejecución · **Creado:** 2026-12-01
-> **Base medida:** `main` @ `2b4403e` + cambios locales · **33/33 tests OK**
+> **Estado:** etapas **A, B y C ejecutadas** (2026-12-01); D y E pendientes.
+> **Base medida:** `main` @ `e6986b0` + limpieza · **37/37 tests OK**
 
 ---
 
@@ -22,8 +22,12 @@ el error estándar del Top-25 es **≈ 0,9 puntos**; por tanto:
 | Empeora el logloss sin mejorar Top-k | Se revierte |
 | Mejora solo en un fold | Se revierte (inestable) |
 
-**Mejor actual de referencia:** `ET + Markov (α=0,5)` → **71,02 %** Top-25, logloss 3,736.
-**Azar:** 67,57 %. **Markov solo:** 70,66 %.
+**Mejor actual de referencia (medido 2026-12-01):** `Markov (1.er orden)` →
+**70,66 %** Top-25, IC 95 % [69,61–71,66]. **Ningún modelo ML separa su IC del de Markov.**
+**Azar:** 67,57 %.
+
+> Antes de la limpieza se citaba `ET + Markov (α=0,5)` = 71,02 %. Con el conjunto de 11
+> features ese valor baja a 69,73 %: el 71,02 % no era reproducible y estaba dentro del ruido.
 
 Todo experimento se anota en `resultados/experimentos.csv` (ver P3.3) con fecha, modelo,
 conjunto de features y métricas. Un cambio sin fila en ese CSV no existe.
@@ -99,93 +103,107 @@ Construir el evaluador primero evita repetir el error del "Markov 77 %".
 
 ---
 
-## Etapa A — Cerrar el trabajo (P0)
+## Etapa A — Cerrar el trabajo (P0) ✅
 
-- [ ] **A.1** Commit por bloques lógicos (no un commit gigante):
+- [x] **A.1** Commit por bloques lógicos (6 commits, no uno gigante):
   - `fix(ml): pipeline ColumnTransformer válido + features causales sin fuga`
   - `feat(ml): evaluación walk-forward, registry y persistencia versionada`
   - `feat(ui): métodos ML, columna Score y entrenamiento on-demand`
   - `docs(ml): DATOS_ML, ROADMAP_ML y RUTA_MEJORAS_ML`
   - `test(ml): 13 pruebas del pipeline ML`
-- [ ] **A.2** `git push origin main`.
-- [ ] **A.3** Índice de documentación: enlazar los `.md` desde `README.md` con una sección
-      "Documentación" y marcar `PLAN_CORRECCION_TECNICA.txt` como histórico.
+  - `chore: ignorar .venv y catboost_info; CatBoost opcional`
+- [x] **A.2** `git push origin main` → `2b4403e..e6986b0`.
+- [x] **A.3** Índice de documentación en `README.md` (sección "Documentación").
 
 **Criterio de cierre:** `git status` limpio, `origin/main` al día, 33/33 tests en verde.
 
 ---
 
-## Etapa B — Limpiar y ampliar features (P1)
+## Etapa B — Limpiar y ampliar features (P1) ✅
 
-### B.1 Quitar lo muerto (P1.1)
+### B.1 Quitar lo muerto (P1.1) ✅
 
-Eliminar de `SAFE_NUMERIC_FEATURES` / `SAFE_CATEGORICAL_FEATURES`:
-
-`Mismo_Num_3_Prev`, `Racha_Num_Prev`, `Repite_Num_Prev`, `Repite_Animal_Prev`,
+Retiradas de `SAFE_*_FEATURES` (las columnas siguen en el DataFrame; solo dejan de entrar al
+modelo): `Mismo_Num_3_Prev`, `Racha_Num_Prev`, `Repite_Num_Prev`, `Repite_Animal_Prev`,
 `Mismo_Animal_3_Sorteos_Prev`.
 
-> Las columnas siguen existiendo en el DataFrame (otros módulos las usan); solo dejan de
-> entrar al modelo. 29 → 24 features.
+### B.2 Quitar la redundancia (P1.2) ✅
 
-### B.2 Quitar la redundancia (P1.2)
+- [x] Eliminadas `Media_Movil_5` / `Std_Movil_5` (corr 0,86 con `Media_5_N`/`Std_5_N`).
+- [x] Eliminada `Posicion_Previo` (duplica `Num_Int_Prev`).
 
-- [ ] Quedarse con `Media_5_N` / `Std_5_N` y eliminar `Media_Movil_5` / `Std_Movil_5`
-      (corr 0,86 con las anteriores y `Numero` == `Num_Int` al 97,6 %).
-- [ ] Eliminar `Posicion_Previo` (duplica `Num_Int_Prev`).
-- [ ] Verificar que el holdout no empeora antes de fijar el cambio.
+### B.3 Añadir memoria temporal (P1.4) → **revertido**
 
-### B.3 Añadir memoria temporal (P1.4)
+Se implementaron y midieron 27 features nuevas (lags 3/6/36/84, ventanas 10/20/50, diversidad,
+rachas, calendario estable y stats lag-1). **Ningún grupo superó la base limpia**, así que se
+revirtieron para no dejar código muerto.
 
-Todas causales, todas con `shift` ≥ 1:
+### B.4 Validar el calendario (P1.3) → **confirmado como ruido**
 
-| Grupo | Features nuevas |
-|---|---|
-| Lags | `Lag_3_Num`, `Lag_6_Num`, `Lag_36_Num`, `Lag_84_Num` (mismo día de la semana) |
-| Diferencias | `Dif_Num_3`, `Dif_Num_12`, `Dif_Num_84` |
-| Ventanas | `Media_3/10/20/50_N`, `Std_3/10/20/50_N`, `Min_10_N`, `Max_10_N`, `Rango_10_N` |
-| Diversidad | `N_Distintos_10`, `N_Distintos_20`, `Entropia_20` |
-| Rachas actuales | `Racha_Paridad`, `Racha_Color`, `Racha_Grupo` (longitud, no booleano) |
-| Calendario estable | `Sorteo_Idx_Dia` (0..11), `Dias_Desde_Inicio` |
-| Lag-1 de lo excluido | `Gap_Num_Prev`, `Freq_10_Prev`, `Prob_Trans_Prev` |
+Ablación medida (Top-25, 3 folds):
 
-**Riesgo:** pasar de 24 a ~55 features con 10.104 filas y 37 clases diluye el bosque.
-Por eso B.3 se mide **con ablación**: cada grupo se añade solo y se compara.
+| Conjunto | RF | ET |
+|---|---:|---:|
+| 11 features, sin calendario | 69,92 % | **70,11 %** |
+| 21 features, con calendario | 68,75 % | 68,58 % |
+| 11 features + volver a poner calendario | 67,97 % | 68,91 % |
 
-### B.4 Validar o tirar el calendario (P1.3)
+Quitarlo sube y ponerlo baja, en ambos modelos. En un sorteo justo la hora o el mes no pueden
+influir: **fuera**.
 
-- [ ] Ablación: entrenar sin `Mes`/`Hora_*`/`Dia_*`/`Es_Fin_Semana` y comparar.
-- [ ] Si no empeora, el calendario era ruido → se queda fuera o se reduce a `Sorteo_Idx_Dia`.
+### Ablación completa (por qué 11 y no más)
 
-**Criterio de cierre de B:** Top-25 > 71,02 % + 1,8 pts (es decir > 72,8 %), o se revierte
-todo y se documenta como "sin mejora". Es probable que no pase: el valor de B es dejar el
-conjunto limpio y medido, no ganar puntos.
+| Conjunto | Features | RF | ET |
+|---|---:|---:|---:|
+| Original | 29 | 69,62 % | 70,11 % |
+| Con las 27 nuevas | 48 | 68,33 % | 68,19 % |
+| **Limpio (actual)** | **11** | **69,92 %** | **70,11 %** |
+| Sin categóricas | 8 | 69,41 % | 68,99 % |
+| Sin `Dif_Ciclica_N_Prev` | 10 | 70,42 % | 70,09 % |
+| Sin `Media_5_N`/`Std_5_N` | 9 | 69,45 % | 69,32 % |
+| Sin lags 12/24 | 9 | 69,93 % | 69,01 % |
+
+**Cierre de B:** no se superó el umbral de +1,8 pts, pero el conjunto quedó limpio: 29 → 11
+features, mismo rendimiento y menos ruido. Documentado en `DATOS_ML.md`.
 
 ---
 
-## Etapa C — Infra de medición (P3)
+## Etapa C — Infra de medición (P3) ✅
 
-### C.1 Intervalos de confianza (P3.1)
+### C.1 Intervalos de confianza (P3.1) ✅
 
-- [ ] `ml_eval.py --bootstrap 2000`: **block bootstrap por fecha** (no por fila, para respetar
+- [x] `ml_eval.py --bootstrap 2000`: **block bootstrap por fecha** (no por fila, para respetar
       la dependencia temporal) del Top-25 y del logloss.
-- [ ] Salida: métrica ± IC 95 % por modelo.
-- [ ] Regla: si los IC de dos modelos se solapan, se declaran **empatados**.
+- [x] Salida: métrica ± IC 95 % por modelo.
+- [x] Regla: si los IC de dos modelos se solapan, se declaran **empatados**.
 
-### C.2 Test de ruido automatizado (P3.2)
+### C.2 Test de ruido automatizado (P3.2) ✅
 
-- [ ] `tests/test_ml_ruido.py`: barajar `Num_Int` (rompe toda relación temporal) y exigir que
-      Markov, frecuencia y RF queden a ≤ 2 SE del azar.
-- [ ] Debe correr en CI: protege contra la reintroducción de fuga de datos.
+- [x] `tests/test_ml_ruido.py`: sorteos uniformes y datos barajados deben quedar a ≤ 2 SE del
+      azar; además valida el bootstrap y el descarte de modelos con features viejas.
+- [x] Corre en CI con el resto de la suite (37 tests).
 
-### C.3 Registro de experimentos (P3.3)
+### C.3 Registro de experimentos (P3.3) ✅
 
-- [ ] `ml_eval.py` escribe/actualiza `resultados/experimentos.csv`:
-      `fecha, commit, loteria, folds, features_hash, modelo, top5, top10, top25, logloss, notas`.
-- [ ] `features_hash` = hash de la lista de features, para detectar cambios de conjunto.
-- [ ] Añadir `resultados/` a `.gitignore` o versionarlo (decisión: versionar el CSV, es pequeño).
+- [x] `ml_eval.py` escribe/actualiza `resultados/experimentos.csv`:
+      `fecha, commit, loteria, splits, n_features, features_hash, modelo, top5, top10, top25,
+      logloss, ic25_lo, ic25_hi, notas`.
+- [x] `features_hash` = hash de la lista de features, para detectar cambios de conjunto.
+- [x] `resultados/experimentos.csv` se versiona (es pequeño); `--no-registro` permite no escribir.
 
-**Criterio de cierre de C:** dos corridas del mismo commit dan el mismo CSV (reproducible) y el
-test de ruido pasa.
+**Resultado de C (La Granjita, 3 folds, 11 features):**
+
+| Modelo | Top-25 | IC 95 % |
+|---|---:|---|
+| Azar | 67,57 % | — |
+| Markov (1.er orden) | **70,66 %** | [69,61–71,66] |
+| Frecuencia acumulada | 67,83 % | [66,87–68,76] |
+| Random Forest | 69,92 % | [68,90–71,00] |
+| RF + Markov α=0,5 | 70,37 % | [69,30–71,43] |
+| Extra Trees | 70,11 % | [69,82–71,81] |
+| ET + Markov α=0,5 | 69,73 % | [68,68–70,74] |
+
+**Todos los IC se solapan con el de Markov.** Ningún modelo lo supera de forma significativa.
 
 ---
 
@@ -245,13 +263,13 @@ señal que Markov explota a mano.
 
 ## 3. Resumen ejecutivo
 
-| Etapa | Problemas | Esfuerzo | Retorno esperado |
-|---|---|---|---|
-| A | P0.1–P0.3 | 1 h | Alto (protege el trabajo) |
-| B | P1.1–P1.4 | 3–4 h | Bajo en acierto, alto en higiene |
-| C | P3.1–P3.3 | 2–3 h | Alto (deja de decidirse sobre ruido) |
-| D | P2.1–P2.2 | 1–2 días | Incierto, pero es la única con recorrido |
-| E | P4–P5 | 2–3 h | Medio (honestidad y mantenimiento) |
+| Etapa | Problemas | Estado | Esfuerzo | Retorno |
+|---|---|---|---|---|
+| A | P0.1–P0.3 | ✅ hecho | 1 h | Alto (protege el trabajo) |
+| B | P1.1–P1.4 | ✅ hecho (B.3 revertido) | 3–4 h | Bajo en acierto, alto en higiene |
+| C | P3.1–P3.3 | ✅ hecho | 2–3 h | Alto (deja de decidirse sobre ruido) |
+| D | P2.1–P2.2 | ⏳ pendiente | 1–2 días | Incierto, pero es la única con recorrido |
+| E | P4–P5 | ⏳ pendiente | 2–3 h | Medio (honestidad y mantenimiento) |
 
 ## 4. Lo que esta ruta **no** promete
 
@@ -266,6 +284,11 @@ señal que Markov explota a mano.
 | Fecha | Etapa | Hecho | Resultado |
 |---|---|---|---|
 | 2026-12-01 | — | Inventario de problemas y ruta creada | 33/33 tests OK; nada ejecutado aún |
+| 2026-12-01 | A | 6 commits lógicos + push a `origin/main` | `2b4403e..e6986b0`, árbol limpio |
+| 2026-12-01 | B | Limpieza 29 → 11 features; 27 nuevas probadas y revertidas | RF 69,92 % · ET 70,11 % |
+| 2026-12-01 | B.4 | Calendario validado como ruido y eliminado | ET 68,58 % → 70,11 % |
+| 2026-12-01 | C | Bootstrap por fecha, test de ruido y CSV de experimentos | 37/37 tests OK; todos los IC se solapan |
+| 2026-12-01 | C | Modelos con features viejas se ignoran al cargar | evita error de forma silencioso |
 
 ---
 

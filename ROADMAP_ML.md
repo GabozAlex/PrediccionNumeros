@@ -99,6 +99,12 @@ Conclusión: no se observa señal predictiva fuerte. Los modelos funcionan y est
 **ninguno justifica afirmar que predice mejor que la estadística simple**. El valor está en el
 framework de evaluación honesto, no en el acierto.
 
+> **Actualización 2026-12-01 (Etapas B y C de la ruta).** El conjunto se redujo de 29 a **11
+> features** y el calendario se descartó por ablación. Con ese conjunto: RF 69,92 %, ET 70,11 %,
+> ET + Markov 69,73 %, Markov 70,66 % [69,61–71,66]. **Todos los intervalos de confianza se
+> solapan**, así que el 71,02 % de la tabla anterior no era reproducible: estaba dentro del ruido.
+> La tabla de arriba queda como registro histórico. Ver [`RUTA_MEJORAS_ML.md`](RUTA_MEJORAS_ML.md).
+
 ## Fase 4 — Ensemble ✅
 
 - [x] `markov_proba_causal()`: matriz (n × clases) de P(siguiente \| anterior) sin mirar el futuro.

@@ -44,8 +44,9 @@ python -m ui.main
 ## Machine Learning
 
 > **¿Qué datos y features usan los modelos?** Ver [`DATOS_ML.md`](DATOS_ML.md): origen (Excel por
-> lotería), volumen, variable objetivo, las 29 features causales, las features excluidas por fuga
-> de datos, el reparto temporal y dónde se guardan los modelos.
+> lotería), volumen, variable objetivo, las 11 features causales, la ablación que justifica ese
+> conjunto, las features excluidas por fuga de datos, el reparto temporal y dónde se guardan los
+> modelos.
 
 ### Modelos incluidos
 
@@ -66,8 +67,9 @@ Los modelos no disponibles (dependencia ausente) se omiten automáticamente de l
 
 Además de cada modelo suelto, la UI incluye **`ML + Markov (RF)`**: promedia la distribución de
 probabilidades del Random Forest con la de transiciones de Markov(1) del último resultado
-(peso 50/50). En la evaluación walk-forward empuja a los modelos hasta ~71 % de Top-25, es decir,
-los acerca a Markov, que por sí solo ya está en ~70,7 %. Ver `ROADMAP_ML.md`.
+(peso 50/50). En la evaluación walk-forward esto **acerca los modelos a Markov**, que por sí solo
+está en ~70,7 % de Top-25; con el conjunto limpio de features, **ningún modelo separa su intervalo
+de confianza del de Markov**. Ver `ROADMAP_ML.md` y `RUTA_MEJORAS_ML.md`.
 
 ### CatBoost
 
@@ -108,8 +110,13 @@ python ml_eval.py --loteria la_granjita --limite 4000   # rápido
 
 `ml_eval.py` hace **walk-forward por fecha** (train siempre anterior al test) y compara contra:
 
-- **Baseline (azar)**: Top-k = `k / n_clases` (Top-25 de 38 ≈ 65,8 %).
+- **Baseline (azar)**: Top-k = `k / n_clases` (Top-25 de 37 = 67,6 %).
 - **Markov (1.er orden)** y **Frecuencia acumulada**, calculados de forma causal.
+
+Además calcula **intervalos de confianza al 95 %** con un block bootstrap por día (no por fila:
+los sorteos de un mismo día están correlacionados). Si dos modelos tienen el IC solapado, están
+empatados. Cada corrida se registra en `resultados/experimentos.csv` con el commit y un hash del
+conjunto de features, para poder comparar versiones.
 
 Un modelo solo aporta si supera el azar con holgura y baja el logloss. En loterías, lo habitual es
 que **no haya señal real**: diferencias de 1–2 puntos en Top-25 suelen ser ruido o deriva de
