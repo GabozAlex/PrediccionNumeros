@@ -174,6 +174,13 @@ def test_entrenar_guardar_y_predecir():
     assert scores == sorted(scores, reverse=True)
     assert all(it['animal'] for it in res['top'])
 
+    # El modelo guarda hasta qué fecha entrenó y la UI puede consultarlo.
+    assert res['entrenado_hasta'] is not None
+    info = loteria.info_modelo('random_forest')
+    assert info is not None
+    assert info['entrenado_hasta'] == res['entrenado_hasta']
+    assert info['features'] == list(SAFE_NUMERIC_FEATURES) + list(SAFE_CATEGORICAL_FEATURES)
+
 
 def test_features_siguiente_son_causales():
     loteria = Loteria(_config())

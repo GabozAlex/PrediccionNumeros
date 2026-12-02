@@ -89,6 +89,19 @@ def test_bootstrap_ic_contiene_la_media_y_es_positivo():
     assert hi > lo
 
 
+def test_aviso_detecta_modelo_desactualizado():
+    """El aviso de la UI debe distinguir un modelo al día de uno que no incluye lo último."""
+    from ui.widgets.prediction import PredictionTab
+
+    assert PredictionTab._modelo_desactualizado(
+        '2025-01-01 12:00:00', {'fecha': '2025-01-02'}
+    )
+    assert not PredictionTab._modelo_desactualizado(
+        '2025-01-02 12:00:00', {'fecha': '2025-01-02'}
+    )
+    assert not PredictionTab._modelo_desactualizado(None, {'fecha': '2025-01-02'})
+
+
 def test_modelo_entrenado_con_features_viejas_se_ignora(tmp_path):
     """Un .pkl de antes de la limpieza no debe usarse: daría error de forma."""
     handler = MLModelHandler({'modelos_dir': str(tmp_path)}, _NullLogger())
