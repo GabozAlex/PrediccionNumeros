@@ -168,7 +168,10 @@ class PredictionTab(ttk.Frame):
         ttk.Button(bottom_frame, text="Limpiar", command=self._limpiar).pack(side="right", padx=5)
 
     def _on_lottery_change(self, event=None):
-        pass
+        """Sincroniza la lotería elegida aquí con el resto de la app."""
+        sel = self.combo_loteria.get()
+        if sel:
+            self.controller.set_lottery(sel)
 
     def _on_top_k_change(self, event=None):
         if self.last_prediction_data:

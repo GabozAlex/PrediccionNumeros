@@ -91,6 +91,9 @@ class DashboardTab(ttk.Frame):
 
     def _on_lottery_change(self, event=None):
         self._dash_cache.clear()
+        sel = self.combo_loteria.get()
+        if sel:
+            self.controller.set_lottery(sel)
 
     def _current_top_k(self):
         val = self.combo_top.get() if hasattr(self, 'combo_top') else "Top 38 (Completo)"

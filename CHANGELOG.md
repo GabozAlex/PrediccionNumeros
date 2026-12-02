@@ -39,6 +39,8 @@ El proyecto no usa versiones semánticas todavía; se agrupa por fecha.
   inválido.
 - Las features usadas por el modelo son todas causales (`_Prev`); las que dependían del resultado
   del propio sorteo están excluidas.
+- Elegir la lotería en los combos de **Predicción** o **Dashboard** ahora sincroniza toda la app;
+  antes podía usarse el Excel de una lotería con el analizador de otra.
 
 ### Medido
 La Granjita, 3 folds, Top-25:
