@@ -148,8 +148,23 @@ modelos/<lotería>/<modelo>_<AAAAMMDD_HHMMSS>_meta.pkl
 modelos/<lotería>/_ultimo_<modelo>.json
 ```
 
-El `_meta.pkl` guarda `le_y` (mapa índice → animal), la lista de features, las métricas de holdout
-y la fecha. `modelos/` está en `.gitignore`: son locales.
+El `_meta.pkl` guarda `le_y` (mapa índice → animal), la lista de features, las métricas de holdout,
+la fecha (`entrenado_hasta`) y el timestamp. `modelos/` está en `.gitignore`: son locales.
+
+**Modelos actuales de La Granjita** (reentrenados el 2026-12-01 con las 11 features; holdout 75/25):
+
+| Modelo | Top-25 holdout |
+|---|---:|
+| Random Forest | 70,27 % |
+| HistGradientBoosting | 70,11 % |
+| Logistic Regression | 70,03 % |
+| Extra Trees | 69,99 % |
+| XGBoost | 68,96 % |
+| LightGBM | 68,41 % |
+| KNN | 66,75 % (por debajo del azar, 67,57 %) |
+
+Los siete cargan sin aviso de desactualización. El KNN no aporta y se mantiene solo por completitud
+del registry.
 
 **Modelos desactualizados:** al cargar, `cargar_modelo_entrenado()` compara la lista de features
 guardada con la actual. Si no coincide (por ejemplo, un `.pkl` de antes de la limpieza), lo

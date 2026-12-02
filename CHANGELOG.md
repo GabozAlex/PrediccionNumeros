@@ -51,3 +51,17 @@ La Granjita, 3 folds, Top-25:
 | Extra Trees | 70,11 % | [69,82–71,81] |
 
 **Todos los IC se solapan con Markov**: ningún modelo lo supera de forma significativa.
+
+Modelos de La Granjita reentrenados con las 11 features (holdout 75/25, Top-25):
+
+| Modelo | Top-25 |
+|---|---:|
+| Random Forest | 70,27 % |
+| HistGradientBoosting | 70,11 % |
+| Logistic Regression | 70,03 % |
+| Extra Trees | 69,99 % |
+| XGBoost | 68,96 % |
+| LightGBM | 68,41 % |
+| KNN | 66,75 % |
+
+KNN queda por debajo del azar (67,57 %); el resto, dentro del ruido de Markov.

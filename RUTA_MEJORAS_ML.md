@@ -292,7 +292,9 @@ señal que Markov explota a mano.
 | 2026-12-01 | B.4 | Calendario validado como ruido y eliminado | ET 68,58 % → 70,11 % |
 | 2026-12-01 | C | Bootstrap por fecha, test de ruido y CSV de experimentos | 37/37 tests OK; todos los IC se solapan |
 | 2026-12-01 | C | Modelos con features viejas se ignoran al cargar | evita error de forma silencioso |
+| 2026-12-01 | E | Aviso de incertidumbre, comparador, reentrenamiento y CHANGELOG | 38/38 tests OK |
+| 2026-12-01 | E.5 | CatBoost retirado; 7 modelos de La Granjita reentrenados | RF 70,27 % · KNN 66,75 % |
 
 ---
 
-#ml #loteria #ruta #features #pendiente
+#ml #loteria #ruta #features
