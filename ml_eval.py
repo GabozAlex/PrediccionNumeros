@@ -4,17 +4,24 @@ Evaluación walk-forward de modelos ML contra baseline y métodos estadísticos.
 Uso:
     python ml_eval.py --loteria la_granjita
     python ml_eval.py --loteria la_granjita --modelos random_forest,xgboost --splits 3
-    python ml_eval.py --loteria la_granjita --guardar
+    python ml_eval.py --loteria la_granjita --excluir Hora_Num,Mes   # ablación
+    python ml_eval.py --loteria la_granjita --bootstrap 0 --no-registro
 
 El corte es SIEMPRE temporal: cada fold entrena solo con fechas anteriores al
-bloque de test. Ninguna métrica es in-sample.
+bloque de test. Ninguna métrica es in-sample. Los IC se calculan por block
+bootstrap de días y cada corrida se anota en resultados/experimentos.csv.
 """
 
 import argparse
+import csv
+import hashlib
 import importlib
+import os
+import subprocess
 import sys
 import time
 from contextlib import redirect_stdout
+from datetime import datetime
 import io
 
 import numpy as np
@@ -141,6 +148,91 @@ def metricas_desde_proba(y_idx, proba, ks=KS):
     return out
 
 
+def ranks_desde_proba(proba, y_idx):
+    """Rank (0 = mejor) de la clase real en cada fila. Mismo criterio que las métricas."""
+    proba = np.asarray(proba, dtype=float)
+    y_idx = np.asarray(y_idx, dtype=int)
+    p_true = proba[np.arange(len(y_idx)), y_idx]
+    return (proba > p_true[:, None]).sum(axis=1)
+
+
+def bootstrap_media_ic(fechas, valores, n_boot=2000, seed=42):
+    """IC 95 % de una media por block bootstrap de FECHAS.
+
+    Se remuestrean días completos, no filas sueltas: los sorteos de un mismo día
+    están correlacionados y un bootstrap por fila subestimaría el error.
+    """
+    valores = np.asarray(valores, dtype=float)
+    if len(valores) == 0 or n_boot <= 0:
+        return None, None
+
+    dias = pd.to_datetime(pd.Series(np.asarray(fechas))).dt.normalize().to_numpy()
+    unicos, inverso = np.unique(dias, return_inverse=True)
+    n_dias = len(unicos)
+    if n_dias < 5:
+        return None, None
+
+    sumas = np.bincount(inverso, weights=valores, minlength=n_dias)
+    cuentas = np.bincount(inverso, minlength=n_dias).astype(float)
+    rng = np.random.default_rng(seed)
+    medias = np.empty(n_boot)
+    for b in range(n_boot):
+        sel = rng.integers(0, n_dias, n_dias)
+        medias[b] = sumas[sel].sum() / cuentas[sel].sum()
+    lo, hi = np.percentile(medias, [2.5, 97.5])
+    return float(lo), float(hi)
+
+
+def _commit_actual():
+    try:
+        salida = subprocess.check_output(
+            ['git', 'rev-parse', '--short', 'HEAD'],
+            cwd=os.path.dirname(os.path.abspath(__file__)),
+            stderr=subprocess.DEVNULL,
+        )
+        return salida.decode().strip()
+    except Exception:
+        return ''
+
+
+def registrar_experimento(resultados, args, features, n_clases):
+    """Añade una fila por modelo a resultados/experimentos.csv (comparación entre versiones)."""
+    ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'resultados', 'experimentos.csv')
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+
+    campos = [
+        'fecha', 'commit', 'loteria', 'splits', 'n_features', 'features_hash',
+        'modelo', 'top5', 'top10', 'top25', 'logloss', 'ic25_lo', 'ic25_hi', 'notas',
+    ]
+    nuevo = not os.path.exists(ruta)
+    hash_features = hashlib.sha1(','.join(features).encode('utf-8')).hexdigest()[:12]
+    ahora = datetime.now().isoformat(timespec='seconds')
+    notas = f"excluidas:{args.excluir}" if args.excluir else ''
+
+    with open(ruta, 'a', newline='', encoding='utf-8') as fh:
+        escritor = csv.DictWriter(fh, fieldnames=campos)
+        if nuevo:
+            escritor.writeheader()
+        for nombre, m in resultados.items():
+            escritor.writerow({
+                'fecha': ahora,
+                'commit': _commit_actual(),
+                'loteria': args.loteria,
+                'splits': args.splits,
+                'n_features': len(features),
+                'features_hash': hash_features,
+                'modelo': nombre,
+                'top5': round(m.get('top5', float('nan')), 6),
+                'top10': round(m.get('top10', float('nan')), 6),
+                'top25': round(m.get('top25', float('nan')), 6),
+                'logloss': round(m.get('logloss', float('nan')), 6),
+                'ic25_lo': round(m['ic25'][0], 6) if m.get('ic25') and m['ic25'][0] is not None else '',
+                'ic25_hi': round(m['ic25'][1], 6) if m.get('ic25') and m['ic25'][1] is not None else '',
+                'notas': notas,
+            })
+    return ruta
+
+
 def markov_proba_causal(datos, n_clases):
     """Matriz (n, n_clases) con P(siguiente | anterior), calculada solo con pasado.
 
@@ -235,6 +327,12 @@ def main(argv=None):
                         help="lista separada por comas o 'todos'")
     parser.add_argument('--splits', type=int, default=3)
     parser.add_argument('--limite', type=int, default=0, help="usar solo las últimas N filas (rápido)")
+    parser.add_argument('--excluir', default='',
+                        help="features a quitar del modelo, separadas por comas (para ablaciones)")
+    parser.add_argument('--bootstrap', type=int, default=2000,
+                        help="remuestreos por fecha para el IC 95%% (0 = sin IC)")
+    parser.add_argument('--no-registro', action='store_true',
+                        help="no escribir la corrida en resultados/experimentos.csv")
     parser.add_argument('--guardar', action='store_true', help="entrenar y guardar el modelo final")
     args = parser.parse_args(argv)
 
@@ -268,6 +366,11 @@ def main(argv=None):
         datos = datos.tail(args.limite).reset_index(drop=True)
 
     handler = MLModelHandler(config, analizador.logger)
+    excluidas = [c.strip() for c in args.excluir.split(',') if c.strip()]
+    if excluidas:
+        handler.numeric_features = [c for c in handler.numeric_features if c not in excluidas]
+        handler.categorical_features = [c for c in handler.categorical_features if c not in excluidas]
+        print(f"  Excluidas {len(excluidas)} features: {excluidas}\n")
     X, Y, le_y, _, _, _ = handler.preparar_datos_ml_completo(datos)
 
     fechas = pd.to_datetime(datos.loc[X.index, 'Fecha'])
@@ -291,16 +394,28 @@ def main(argv=None):
     sub_enc['Num_Int'] = Y
     ranks_mk, ranks_fr = ranks_estadisticos(sub_enc, n_clases=n_clases)
     idx_test = np.where(test_global)[0]
+    y_idx_test = Y[idx_test]
+    fechas_test = fechas.iloc[idx_test]
+    detalle = {}
+
     resultados['Baseline (azar)'] = {f'top{k}': min(k, n_clases) / n_clases for k in KS}
     resultados['Baseline (azar)'].update({'n': int(test_global.sum()), 'logloss': float(np.log(n_clases))})
+
+    hits_mk = (np.asarray(ranks_mk)[idx_test] < 25).astype(float)
     resultados['Markov (1er orden)'] = topk_desde_ranks(ranks_mk[idx_test])
     resultados['Markov (1er orden)']['n'] = int(test_global.sum())
+
+    hits_fr = (np.asarray(ranks_fr)[idx_test] < 25).astype(float)
     resultados['Frecuencia acumulada'] = topk_desde_ranks(ranks_fr[idx_test])
     resultados['Frecuencia acumulada']['n'] = int(test_global.sum())
 
     # --- Modelos
     mk_mat = markov_proba_causal(sub_enc, n_clases)
-    y_idx_test = Y[idx_test]
+    detalle['Markov (1er orden)'] = (
+        hits_mk,
+        -np.log(np.clip(mk_mat[idx_test, y_idx_test], 1e-12, 1.0)),
+    )
+    detalle['Frecuencia acumulada'] = (hits_fr, None)
 
     for slug in slugs:
         print(f"  Entrenando {MODEL_REGISTRY[slug]['label']}…")
@@ -312,25 +427,54 @@ def main(argv=None):
         )
         print(f"    → {time.time() - t0:.1f}s")
 
+        proba_test = proba_full[idx_test]
+        detalle[label] = (
+            (ranks_desde_proba(proba_test, y_idx_test) < 25).astype(float),
+            -np.log(np.clip(proba_test[np.arange(len(y_idx_test)), y_idx_test], 1e-12, 1.0)),
+        )
+
         # --- Ensemble con Markov (promedio de probabilidades)
         for alpha in (0.5, 0.7):
             combinada = alpha * proba_full + (1.0 - alpha) * mk_mat
             nombre = f"{label} + Markov α={alpha}"
             resultados[nombre] = metricas_desde_proba(y_idx_test, combinada[idx_test])
+            comb_test = combinada[idx_test]
+            detalle[nombre] = (
+                (ranks_desde_proba(comb_test, y_idx_test) < 25).astype(float),
+                -np.log(np.clip(comb_test[np.arange(len(y_idx_test)), y_idx_test], 1e-12, 1.0)),
+            )
+
+    # --- Intervalos de confianza (block bootstrap por fecha)
+    if args.bootstrap > 0:
+        for nombre, (hits, logloss) in detalle.items():
+            resultados[nombre]['ic25'] = bootstrap_media_ic(fechas_test, hits, args.bootstrap)
+            if logloss is not None:
+                resultados[nombre]['ic_logloss'] = bootstrap_media_ic(fechas_test, logloss, args.bootstrap)
 
     # --- Tabla
     baseline25 = resultados['Baseline (azar)']['top25']
-    print("\n" + "=" * 88)
-    print(f"  {'Modelo':<38} {'Top-5':>8} {'Top-10':>8} {'Top-25':>8} {'LogLoss':>9} {'vs azar':>9}")
-    print("  " + "-" * 84)
+    print("\n" + "=" * 96)
+    print(f"  {'Modelo':<34} {'Top-5':>8} {'Top-10':>8} {'Top-25':>8} {'IC95 Top-25':>17} {'LogLoss':>9}")
+    print("  " + "-" * 92)
     for nombre, m in resultados.items():
-        delta = (m['top25'] - baseline25) * 100
-        marca = '' if nombre.startswith('Baseline') else f"{delta:+8.2f}%"
-        print(f"  {nombre:<38} {m['top5']*100:>7.2f}% {m['top10']*100:>7.2f}% "
-              f"{m['top25']*100:>7.2f}% {m.get('logloss', float('nan')):>9.4f} {marca}")
-    print("=" * 88)
-    print(f"  Criterio: superar el azar en Top-25 ({baseline25*100:.2f}%) con logloss menor que ln({n_clases}).")
-    print(f"  Nota: diferencias < ~1 punto suelen ser ruido, no señal.\n")
+        ic = m.get('ic25')
+        if ic and ic[0] is not None:
+            ic_txt = f"[{ic[0]*100:5.2f}–{ic[1]*100:5.2f}]"
+        else:
+            ic_txt = "—"
+        print(f"  {nombre:<34} {m['top5']*100:>7.2f}% {m['top10']*100:>7.2f}% "
+              f"{m['top25']*100:>7.2f}% {ic_txt:>17} {m.get('logloss', float('nan')):>9.4f}")
+    print("=" * 96)
+    print(f"  Azar en Top-25: {baseline25*100:.2f}%. Dos modelos con IC solapado están empatados.")
+    print(f"  Regla de decisión: una mejora < 1,8 puntos (2 errores estándar) es ruido.\n")
+
+    if not args.no_registro:
+        ruta = registrar_experimento(
+            resultados, args,
+            features=handler.numeric_features + handler.categorical_features,
+            n_clases=n_clases,
+        )
+        print(f"  Registrado en {os.path.relpath(ruta)}\n")
 
     if args.guardar:
         print("  Entrenando y guardando modelos finales…")
