@@ -13,6 +13,16 @@ Instalación rápida:
 pip install -r requirements.txt
 ```
 
+## Documentación
+
+| Documento | Contenido |
+|---|---|
+| [`DATOS_ML.md`](DATOS_ML.md) | Qué datos y features entran a los modelos, y cuáles se excluyen por fuga |
+| [`ROADMAP_ML.md`](ROADMAP_ML.md) | Fases 0–4 ejecutadas y resultados de la evaluación walk-forward |
+| [`RUTA_MEJORAS_ML.md`](RUTA_MEJORAS_ML.md) | **Vigente** — problemas actuales, etapas A–E y regla de decisión |
+| [`UI-Refactor-UI.md`](UI-Refactor-UI.md) | Notas del refactor de la interfaz |
+| [`PLAN_CORRECCION_TECNICA.txt`](PLAN_CORRECCION_TECNICA.txt) | Histórico (pre-refactor) |
+
 ## Ejecución
 
 ```bash
@@ -27,9 +37,95 @@ python -m ui.main
 
 ## Interfaz (resumen)
 
-- **Predicción**: elegir lotería/método/Top y generar predicciones (incluye opciones como GxHora y métodos de frecuencia/Markov según la UI).
+- **Predicción**: elegir lotería/método/Top y generar predicciones (incluye opciones como GxHora y métodos de frecuencia/Markov según la UI). También incluye los modelos de Machine Learning como métodos `ML: …`.
 - **Dashboard**: tablas y comparativas por método y Top; los cálculos de aciertos usan evaluación temporal **walk-forward** (solo datos anteriores a cada paso) para reducir fuga de datos en el análisis mostrado. Puede tardar con historiales grandes (se ejecuta en segundo plano con caché en memoria).
 - **Scraper**: descarga/rango y herramientas de guardado desde la interfaz.
+
+## Machine Learning
+
+> **¿Qué datos y features usan los modelos?** Ver [`DATOS_ML.md`](DATOS_ML.md): origen (Excel por
+> lotería), volumen, variable objetivo, las 29 features causales, las features excluidas por fuga
+> de datos, el reparto temporal y dónde se guardan los modelos.
+
+### Modelos incluidos
+
+| Slug | Modelo | Dependencia |
+|---|---|---|
+| `random_forest` | Random Forest | scikit-learn |
+| `extra_trees` | Extra Trees | scikit-learn |
+| `hist_gradient_boosting` | HistGradientBoosting | scikit-learn |
+| `logistic_regression` | Regresión Logística | scikit-learn |
+| `knn` | K-Nearest Neighbors | scikit-learn |
+| `xgboost` | XGBoost | xgboost |
+| `lightgbm` | LightGBM | lightgbm |
+| `catboost` | CatBoost | catboost (opcional, no instalado por defecto) |
+
+Los modelos no disponibles (dependencia ausente) se omiten automáticamente de la UI y del entrenamiento.
+
+### Ensemble ML + Markov
+
+Además de cada modelo suelto, la UI incluye **`ML + Markov (RF)`**: promedia la distribución de
+probabilidades del Random Forest con la de transiciones de Markov(1) del último resultado
+(peso 50/50). En la evaluación walk-forward empuja a los modelos hasta ~71 % de Top-25, es decir,
+los acerca a Markov, que por sí solo ya está en ~70,7 %. Ver `ROADMAP_ML.md`.
+
+### CatBoost
+
+CatBoost no se instala en el Python del sistema (Ubuntu lo bloquea por PEP 668). Se instaló en un
+venv aislado:
+
+```bash
+python3 -m venv --system-site-packages .venv
+.venv/bin/pip install catboost
+.venv/bin/python run.py
+```
+
+Con `python3 run.py` el resto de modelos funciona igual; CatBoost simplemente no aparece.
+
+### Entrenar
+
+Desde la UI: elegir `ML: <modelo>` → **Predecir**. Si el modelo no existe, la app ofrece entrenarlo
+en segundo plano y repite la predicción al terminar.
+
+Por línea de comandos:
+
+```bash
+python train_all.py --listar
+python train_all.py --modelos random_forest,extra_trees --loteria la_granjita
+python train_all.py --modelos todos
+```
+
+Los modelos se guardan versionados en `modelos/<lotería>/` (ignorado por git) junto a sus metadatos
+(features, clases, métricas y fecha).
+
+### Evaluar de forma honesta
+
+```bash
+python ml_eval.py --loteria la_granjita
+python ml_eval.py --loteria la_granjita --modelos random_forest,xgboost --splits 3
+python ml_eval.py --loteria la_granjita --limite 4000   # rápido
+```
+
+`ml_eval.py` hace **walk-forward por fecha** (train siempre anterior al test) y compara contra:
+
+- **Baseline (azar)**: Top-k = `k / n_clases` (Top-25 de 38 ≈ 65,8 %).
+- **Markov (1.er orden)** y **Frecuencia acumulada**, calculados de forma causal.
+
+Un modelo solo aporta si supera el azar con holgura y baja el logloss. En loterías, lo habitual es
+que **no haya señal real**: diferencias de 1–2 puntos en Top-25 suelen ser ruido o deriva de
+frecuencias.
+
+### Fuga de datos: qué se corrigió
+
+El pipeline anterior estaba roto y además tenía fuga:
+
+- `ColumnTransformer` usaba `'onehot'`, que no es un transformer válido: ningún modelo llegaba a entrenar.
+- Features como `Dif_Ciclica_N`, `Repite_Num`, `Mismo_Num_3`, `Racha_Num` o `Prob_Trans_Markov` se
+  calculan con el resultado del propio sorteo, así que no se pueden conocer al predecir.
+  El modelo ahora usa solo features causales (`SAFE_NUMERIC_FEATURES` / `SAFE_CATEGORICAL_FEATURES`
+  en `loteria_ml.py`), con versiones `_Prev` (lag-1) de las derivadas.
+- La métrica de entrenamiento era in-sample (`fit(X)` y `predict_proba(X)` sobre los mismos datos).
+  Ahora se evalúa en un holdout temporal y el modelo final se reentrena con todo el histórico.
 
 ## Notas importantes
 
@@ -37,9 +133,10 @@ python -m ui.main
 - Muestras pequeñas por hora/día producen métricas inestables; revisar conteos junto a los porcentajes.
 - Algunos scripts en `scripts/` y pruebas/evaluaciones antiguas pueden estar desalineados con la API actual; el flujo principal es la UI y los módulos `loteria_base.py` / `loteria_ml.py`.
 
-## Estado del proyecto (cierre)
+## Estado del proyecto
 
-Proyecto entregado como herramienta de análisis/experimento local. Mejoras futuras opcionales: evaluación por ventana deslizante/holdout más explícito, caché/persistencia avanzada y optimizaciones adicionales en análisis masivos.
+Proyecto de análisis/experimento local. La parte de ML quedó con: evaluación walk-forward, registry de
+modelos, entrenamiento desde la UI y comparación explícita contra el azar. Ver `ROADMAP_ML.md`.
 
 ## Licencia / aviso
 
