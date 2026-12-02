@@ -6,7 +6,7 @@
 > se decide si algo se queda o se revierte.
 >
 > **Estado:** etapas **A, B y C ejecutadas** (2026-12-01); D y E pendientes.
-> **Base medida:** `main` @ `e6986b0` + limpieza · **37/37 tests OK**
+> **Base medida:** `main` @ `e6986b0` + limpieza · **38/38 tests OK**
 
 ---
 
@@ -181,7 +181,7 @@ features, mismo rendimiento y menos ruido. Documentado en `DATOS_ML.md`.
 
 - [x] `tests/test_ml_ruido.py`: sorteos uniformes y datos barajados deben quedar a ≤ 2 SE del
       azar; además valida el bootstrap y el descarte de modelos con features viejas.
-- [x] Corre en CI con el resto de la suite (37 tests).
+- [x] Corre en CI con el resto de la suite (38 tests).
 
 ### C.3 Registro de experimentos (P3.3) ✅
 
@@ -250,14 +250,17 @@ señal que Markov explota a mano.
 
 ---
 
-## Etapa E — Producto e ingeniería (P4/P5)
+## Etapa E — Producto e ingeniería (P4/P5) ✅
 
-- [ ] **E.1** Aviso de incertidumbre en la UI: junto a la columna Score, una nota fija
-      "sin evidencia de señal predictiva; el Top-25 esperado por azar es 67,6 %".
-- [ ] **E.2** Comparador: botón "comparar métodos" que corre 2 métodos sobre el mismo sorteo.
-- [ ] **E.3** Reentrenamiento: detectar datos nuevos y ofrecer reentrenar.
-- [ ] **E.4** `CHANGELOG.md` con las fases 0–4.
-- [ ] **E.5** Decidir CatBoost (P3.4): mantener como opcional o retirar el venv.
+- [x] **E.1** Aviso de incertidumbre en la UI: junto a la tabla, el Top-25 de holdout, el azar y
+      la regla de ±1,8 puntos. También avisa si el modelo no incluye los últimos sorteos.
+- [x] **E.2** Comparador **⚖️ Comparar**: corre 2 métodos sobre los mismos datos y muestra los
+      dos Top lado a lado, las coincidencias y los Scores.
+- [x] **E.3** Reentrenamiento: el aviso detecta datos nuevos y el botón **♻️ Reentrenar** vuelve a
+      entrenar con todo el historial.
+- [x] **E.4** `CHANGELOG.md` con las fases 0–4 y la limpieza A/B/C.
+- [x] **E.5** CatBoost **retirado** del registry: 67,55 % de Top-25 ≈ azar y obligaba a mantener
+      un venv aparte.
 
 ---
 

@@ -155,14 +155,8 @@ y la fecha. `modelos/` está en `.gitignore`: son locales.
 guardada con la actual. Si no coincide (por ejemplo, un `.pkl` de antes de la limpieza), lo
 **ignora** y la UI ofrece reentrenar, en vez de fallar con un error de forma.
 
-## 8. CatBoost
+## 8. CatBoost (retirado)
 
-Se instaló en un venv aislado para no romper el Python del sistema (PEP 668):
-
-```bash
-python3 -m venv --system-site-packages .venv
-.venv/bin/pip install catboost
-.venv/bin/python run.py     # así CatBoost aparece en la UI
-```
-
-Con `python3 run.py` (sin venv) CatBoost simplemente se omite y el resto funciona igual.
+Se evaluó en un venv aislado (PEP 668 impide instalarlo en el Python del sistema) y **no aportó**:
+67,55 % de Top-25, indistinguible del azar. Se retiró del `MODEL_REGISTRY` el 2026-12-01 para no
+mantener una dependencia y un entorno extra. El código sigue en el historial de git.

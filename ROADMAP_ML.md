@@ -134,7 +134,7 @@ python -m pytest -q                            # tests
 | `ui/dialogs/progress.py` | callback `on_done` |
 | `tests/test_ml_pipeline.py` | **nuevo** — 13 tests |
 | `DATOS_ML.md` | **nuevo** — qué datos y features usan los modelos |
-| `requirements.txt` | `catboost` comentado como opcional |
+| `requirements.txt` | `catboost` retirado (no aportaba; ver Etapa E.5) |
 | `README.md` | sección ML |
 
 ## Riesgos vigentes

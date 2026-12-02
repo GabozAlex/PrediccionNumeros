@@ -20,6 +20,7 @@ pip install -r requirements.txt
 | [`DATOS_ML.md`](DATOS_ML.md) | Qué datos y features entran a los modelos, y cuáles se excluyen por fuga |
 | [`ROADMAP_ML.md`](ROADMAP_ML.md) | Fases 0–4 ejecutadas y resultados de la evaluación walk-forward |
 | [`RUTA_MEJORAS_ML.md`](RUTA_MEJORAS_ML.md) | **Vigente** — problemas actuales, etapas A–E y regla de decisión |
+| [`CHANGELOG.md`](CHANGELOG.md) | Cambios por fecha: limpieza ML, medición y producto |
 | [`UI-Refactor-UI.md`](UI-Refactor-UI.md) | Notas del refactor de la interfaz |
 | [`PLAN_CORRECCION_TECNICA.txt`](PLAN_CORRECCION_TECNICA.txt) | Histórico (pre-refactor) |
 
@@ -59,9 +60,11 @@ python -m ui.main
 | `knn` | K-Nearest Neighbors | scikit-learn |
 | `xgboost` | XGBoost | xgboost |
 | `lightgbm` | LightGBM | lightgbm |
-| `catboost` | CatBoost | catboost (opcional, no instalado por defecto) |
 
 Los modelos no disponibles (dependencia ausente) se omiten automáticamente de la UI y del entrenamiento.
+
+> **CatBoost se retiró el 2026-12-01.** Daba 67,55 % de Top-25 (indistinguible del azar) y
+> obligaba a mantener un venv aparte. El código quedó en el historial de git.
 
 ### Ensemble ML + Markov
 
@@ -71,18 +74,11 @@ probabilidades del Random Forest con la de transiciones de Markov(1) del último
 está en ~70,7 % de Top-25; con el conjunto limpio de features, **ningún modelo separa su intervalo
 de confianza del de Markov**. Ver `ROADMAP_ML.md` y `RUTA_MEJORAS_ML.md`.
 
-### CatBoost
+### CatBoost (retirado)
 
-CatBoost no se instala en el Python del sistema (Ubuntu lo bloquea por PEP 668). Se instaló en un
-venv aislado:
-
-```bash
-python3 -m venv --system-site-packages .venv
-.venv/bin/pip install catboost
-.venv/bin/python run.py
-```
-
-Con `python3 run.py` el resto de modelos funciona igual; CatBoost simplemente no aparece.
+CatBoost se evaluó en un venv aislado (PEP 668 impide instalarlo en el Python del sistema) y
+**no aportó**: 67,55 % de Top-25, indistinguible del azar. Se retiró del registry para no
+mantener una dependencia y un entorno extra. Sigue disponible en el historial de git.
 
 ### Entrenar
 
