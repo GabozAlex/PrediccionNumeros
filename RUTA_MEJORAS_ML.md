@@ -8,7 +8,7 @@
 > **Estado:** etapas **A–E ejecutadas** (2026-12-01/02). D encontró una señal real en el
 > histórico, explicada por anti-repetición (D.4) y **validada prospectivamente** con 2.028
 > sorteos nuevos (D.5). Se corrigió un bug que borraba la clase 23 (D.6).
-> **Base medida:** `main` @ `e0d45c0` + corrección ZEBRA · **50/50 tests OK**
+> **Base medida:** `main` @ `2ffffd1` · **50/50 tests OK**
 
 ---
 
