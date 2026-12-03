@@ -3,6 +3,35 @@
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es/1.1.0/).
 El proyecto no usa versiones semánticas todavía; se agrupa por fecha.
 
+## [2026-12-02]
+
+### Añadido
+- `ml_ranking.py`: **formato largo por candidato** (sorteo × 37 ≈ 371k filas) con features
+  causales por número (gap, frecuencias, transiciones, día/hora) y evaluación walk-forward.
+- LightGBM binario y `lambdarank`, comparados contra Markov, frecuencia y azar con IC 95 %.
+- `diagnostico_repeticion()`: mide la anti-repetición del histórico frente a un sorteo iid.
+- `tests/test_ml_ranking.py` (6 tests): forma, gap causal, independencia del futuro, rangos y
+  métricas de ranking sin regalar aciertos por empates.
+
+### Medido
+La Granjita, 3 folds, Top-25:
+
+| Modelo | Top-25 | IC 95 % |
+|---|---:|---|
+| Azar | 67,57 % | — |
+| Markov (1.er orden) | 71,67 % | [70,66–72,66] |
+| **Ranking LightGBM (binary)** | **75,86 %** | **[74,94–76,81]** |
+| Ranking LightGBM (lambdarank) | 75,54 % | [74,59–76,48] |
+
+Cumple el criterio de cierre (> 72,8 % y IC disjunto de Markov).
+
+### Advertencia
+La mejora se explica por **anti-repetición** del histórico: un número repite al sorteo siguiente
+mucho menos de lo que dicta el azar. La ganancia escala con ese efecto (`selva_plus` 78,0 %;
+`lotto_activo_rd`, más iid, 67,0 %). Puede ser una propiedad de cómo se publican/recogen los
+resultados, no una ley de la lotería. El modelo es causal, pero hay que comprobar si el patrón
+persiste con datos nuevos.
+
 ## [2026-12-01]
 
 ### Añadido

@@ -5,8 +5,9 @@
 > Este documento es la **hoja de ruta viva**: lo que falta, en qué orden y con qué criterio
 > se decide si algo se queda o se revierte.
 >
-> **Estado:** etapas **A, B y C ejecutadas** (2026-12-01); D y E pendientes.
-> **Base medida:** `main` @ `e6986b0` + limpieza · **38/38 tests OK**
+> **Estado:** etapas **A–E ejecutadas** (2026-12-01/02). D encontró una señal real en el
+> histórico, explicada por anti-repetición (ver D.4).
+> **Base medida:** `main` @ `6c70faf` + Etapa D · **44/44 tests OK**
 
 ---
 
@@ -17,13 +18,15 @@ el error estándar del Top-25 es **≈ 0,9 puntos**; por tanto:
 
 | Resultado en walk-forward | Veredicto |
 |---|---|
-| Mejora **≥ +1,8 pts** de Top-25 sobre el mejor actual (71,02 %) | Se queda |
+| Mejora **≥ +1,8 pts** de Top-25 sobre el mejor de referencia | Se queda |
 | Mejora **< 1,8 pts** | Ruido → se documenta y se revierte |
 | Empeora el logloss sin mejorar Top-k | Se revierte |
 | Mejora solo en un fold | Se revierte (inestable) |
 
-**Mejor actual de referencia (medido 2026-12-01):** `Markov (1.er orden)` →
-**70,66 %** Top-25, IC 95 % [69,61–71,66]. **Ningún modelo ML separa su IC del de Markov.**
+**Referencia antes de D (2026-12-01):** `Markov (1.er orden)` → **70,66 %** Top-25,
+IC 95 % [69,61–71,66]. Con las 11 features, ningún modelo ancho separaba su IC del de Markov.
+**Mejor actual (2026-12-02, Etapa D):** `Ranking LightGBM (binary)` → **75,86 %**
+[74,94–76,81] en La Granjita. Ver D.4: la mejora se explica por anti-repetición del histórico.
 **Azar:** 67,57 %.
 
 > Antes de la limpieza se citaba `ET + Markov (α=0,5)` = 71,02 %. Con el conjunto de 11
@@ -69,7 +72,7 @@ Evidencia medida sobre La Granjita (10.104 filas útiles, 37 clases), no impresi
 | P3.1 | **Sin intervalos de confianza** | Se comparan 71,02 % vs 70,66 % como si la diferencia fuera real; con SE ≈ 0,9 pts es indistinguible | Alto: decisiones sobre ruido |
 | P3.2 | **Test de ruido no automatizado** | Se comprobó una vez a mano que barajar datos devuelve ≈ azar, pero no hay test que lo garantice | Medio: una regresión futura pasaría desapercibida |
 | P3.3 | **Sin registro de experimentos** | Cada corrida de `ml_eval.py` se pierde en la consola | Medio: no se puede comparar entre versiones |
-| P3.4 | CatBoost no aporta y arrastra un venv | 67,55 % Top-25 (≈ azar); requiere `.venv` por PEP 668 | Bajo: decisión de mantener o retirar |
+| P3.4 | CatBoost no aporta y arrastra un venv | 67,55 % Top-25 (≈ azar); requería un venv aparte por PEP 668 | Resuelto: retirado el 2026-12-01 |
 
 ### P4 — Producto / UI
 
@@ -111,7 +114,7 @@ Construir el evaluador primero evita repetir el error del "Markov 77 %".
   - `feat(ui): métodos ML, columna Score y entrenamiento on-demand`
   - `docs(ml): DATOS_ML, ROADMAP_ML y RUTA_MEJORAS_ML`
   - `test(ml): 13 pruebas del pipeline ML`
-  - `chore: ignorar .venv y catboost_info; CatBoost opcional`
+  - `chore: ignorar .venv y catboost_info; CatBoost opcional` *(luego retirado en Etapa E)*
 - [x] **A.2** `git push origin main` → `2b4403e..e6986b0`.
 - [x] **A.3** Índice de documentación en `README.md` (sección "Documentación").
 
@@ -207,14 +210,14 @@ features, mismo rendimiento y menos ruido. Documentado en `DATOS_ML.md`.
 
 ---
 
-## Etapa D — Formato largo por candidato (P2) — la apuesta
+## Etapa D — Formato largo por candidato (P2) — la apuesta ✅
 
 ### D.1 Concepto
 
 Cambiar de **una fila por sorteo** a **una fila por (sorteo, candidato)**:
 
 ```
-10.104 sorteos × 37 clases ≈ 374.000 filas
+10.104 sorteos × 37 clases ≈ 371.000 filas (tras warmup)
 y = 1 si el candidato fue el número sorteado, 0 si no
 ```
 
@@ -222,31 +225,58 @@ Así cada estadística "por número" cabe como columna legítima:
 
 | Feature por candidato | Cómo se calcula (causal) |
 |---|---|
-| `gap_cand` | sorteos desde la última aparición de ese candidato, antes de este sorteo |
-| `freq_10/50/100_cand` | veces que salió en las últimas 10/50/100 |
-| `prob_trans_prev_cand` | P(cand \| número anterior) con conteos previos |
-| `lift_dia_cand` | frecuencia del candidato ese día de la semana vs global |
-| `prob_hora_cand` | frecuencia del candidato a esa hora |
-| `prob_cooc_prev_cand` | co-ocurrencia mismo día con el anterior |
-| `pos_media_dia_cand` | posición media del candidato dentro del día |
-| `es_prev`, `dif_ciclica_prev_cand` | relación directa con el sorteo anterior |
-
-Se combinan con un subconjunto del contexto actual (nivel reciente, hora) como columnas
-repetidas por fila.
+| `gap` | sorteos desde la última aparición del candidato, antes de este sorteo |
+| `freq_10/50/100` | veces que salió en las últimas 10/50/100 |
+| `freq_total`, `freq_wd`, `freq_hora` | frecuencia acumulada, por día de la semana y por hora |
+| `prob_trans_all` | P(cand \| número anterior) con conteos previos |
+| `prob_trans_same_day` | la misma, restringida a transiciones del mismo día |
+| `es_prev` | 1 si el candidato es el número anterior |
+| `dif_ciclica_prev` | diferencia cíclica entre el candidato y el anterior |
+| `rank_freq_10/50` | puesto del candidato en la frecuencia reciente |
 
 ### D.2 Implementación
 
-- [ ] `ml_ranking.py`: constructor del dataset largo + caché en disco.
-- [ ] Modelo binario LightGBM (`objective='binary'`) y variante `rank:pairwise`.
-- [ ] Puntuar candidatos por probabilidad → Top-k.
-- [ ] Evaluar con **los mismos folds y semillas** de `ml_eval.py` para que sea comparable.
+- [x] `ml_ranking.py`: constructor del dataset largo (1,5 s) y evaluación walk-forward.
+- [x] LightGBM binario (`objective='binary'`) y variante `lambdarank`.
+- [x] Puntuar candidatos → Top-k, con IC 95 % por block bootstrap de días.
+- [x] Mismos folds por fecha que `ml_eval.py`; registro en `resultados/experimentos.csv`.
 
-**Coste estimado:** 374k filas × ~25 features; ~1–2 min por fold con LightGBM. Aceptable.
+### D.3 Resultado (La Granjita, 3 folds)
 
-**Criterio de cierre de D:** supera 72,8 % Top-25 o mejora el logloss con IC disjunto.
-Si no, se conserva el motor de features (reutilizable) y se documenta el resultado negativo.
-Probabilidad honesta de éxito: **baja**, pero es la única formulación que puede capturar la
-señal que Markov explota a mano.
+| Modelo | Top-5 | Top-10 | Top-25 | IC 95 % Top-25 | LogLoss |
+|---|---:|---:|---:|---|---:|
+| Azar | 13,51 % | 27,03 % | 67,57 % | — | — |
+| Markov (1.er orden) | 13,98 % | 27,41 % | 71,67 % | [70,66–72,66] | — |
+| Frecuencia acumulada | 13,30 % | 25,87 % | 68,09 % | [67,15–69,02] | — |
+| **Ranking LightGBM (binary)** | 16,71 % | 33,24 % | **75,86 %** | **[74,94–76,81]** | 3,5996 |
+| Ranking LightGBM (lambdarank) | 16,56 % | 31,90 % | 75,54 % | [74,59–76,48] | 3,5851 |
+
+**Cumple el criterio de cierre:** 75,86 % > 72,8 % y el IC no se solapa con Markov
+(74,94 > 72,66). La mejora es de **+4,2 pts** sobre Markov y **+8,3 pts** sobre el azar.
+
+### D.4 El hallazgo incómodo: anti-repetición
+
+El modelo no "adivina" la lotería: explota una regularidad del histórico. Un número **repite al
+sorteo siguiente mucho menos de lo que dicta el azar**:
+
+| Lotería | Repetición lag-1 (× iid) | Ranking Top-25 | Markov | Azar |
+|---|---:|---:|---:|---:|
+| `la_granjita` | 0,32 | **75,86 %** | 71,67 % | 67,57 % |
+| `selva_plus` | 0,04 | **77,99 %** | 67,31 % | 65,79 % |
+| `lotto_activo_rd` | 0,70 | 67,00 % | 67,11 % | 65,79 % |
+
+La ganancia es proporcional a la fuerza de la anti-repetición. En `lotto_activo_rd`, donde el
+histórico se parece más a un sorteo iid, **el ranking no aporta nada**. Esto sugiere que el patrón
+puede ser una propiedad de cómo se publican/recogen los resultados, no una ley de la lotería.
+
+**Pruebas de honestidad ejecutadas:**
+- Permutar el objetivo dentro de cada sorteo → 67,2 % (azar). No hay fuga de la etiqueta.
+- Barajar la secuencia completa y reconstruir features → 68,9 % (dentro del ruido).
+- Test unitario: cambiar un sorteo futuro no altera las features de uno anterior.
+
+**Decisión:** se conserva `ml_ranking.py` y se documenta. Es la primera formulación que supera a
+Markov con IC disjunto, pero la causa es la anti-repetición del dato. Falta exponerlo en la UI y
+comprobar si el patrón se mantiene con datos nuevos.
 
 ---
 
@@ -271,8 +301,8 @@ señal que Markov explota a mano.
 | A | P0.1–P0.3 | ✅ hecho | 1 h | Alto (protege el trabajo) |
 | B | P1.1–P1.4 | ✅ hecho (B.3 revertido) | 3–4 h | Bajo en acierto, alto en higiene |
 | C | P3.1–P3.3 | ✅ hecho | 2–3 h | Alto (deja de decidirse sobre ruido) |
-| D | P2.1–P2.2 | ⏳ pendiente | 1–2 días | Incierto, pero es la única con recorrido |
-| E | P4–P5 | ⏳ pendiente | 2–3 h | Medio (honestidad y mantenimiento) |
+| D | P2.1–P2.2 | ✅ hecho | 3–4 h | Alto: 75,9 % Top-25, IC disjunto de Markov |
+| E | P4–P5 | ✅ hecho | 2–3 h | Medio (honestidad y mantenimiento) |
 
 ## 4. Lo que esta ruta **no** promete
 
@@ -280,7 +310,8 @@ señal que Markov explota a mano.
   distribución histórica de los animales.
 - No promete que la Etapa D gane. Promete que, si hay señal por candidato, es la forma de
   encontrarla; y si no la hay, quedará medido y documentado.
-- No se toca el Python del sistema: CatBoost sigue aislado en `.venv`.
+- No se toca el Python del sistema: todo corre con `python3` y sus dependencias globales
+  (CatBoost se retiró en la Etapa E).
 
 ## 5. Bitácora
 
@@ -294,6 +325,8 @@ señal que Markov explota a mano.
 | 2026-12-01 | C | Modelos con features viejas se ignoran al cargar | evita error de forma silencioso |
 | 2026-12-01 | E | Aviso de incertidumbre, comparador, reentrenamiento y CHANGELOG | 38/38 tests OK |
 | 2026-12-01 | E.5 | CatBoost retirado; 7 modelos de La Granjita reentrenados | RF 70,27 % · KNN 66,75 % |
+| 2026-12-02 | D | Formato largo (371k filas) con LightGBM binary/lambdarank | **75,86 %** Top-25, IC [74,94–76,81] |
+| 2026-12-02 | D.4 | Auditoría: la mejora viene de anti-repetición del histórico | `lotto_activo_rd` no gana; `selva_plus` 78,0 % |
 
 ---
 

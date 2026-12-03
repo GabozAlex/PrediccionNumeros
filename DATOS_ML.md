@@ -175,3 +175,38 @@ guardada con la actual. Si no coincide (por ejemplo, un `.pkl` de antes de la li
 Se evaluó en un venv aislado (PEP 668 impide instalarlo en el Python del sistema) y **no aportó**:
 67,55 % de Top-25, indistinguible del azar. Se retiró del `MODEL_REGISTRY` el 2026-12-01 para no
 mantener una dependencia y un entorno extra. El código sigue en el historial de git.
+
+## 9. Etapa D: formato largo por candidato
+
+`ml_ranking.py` cambia la formulación: en vez de una fila por sorteo, genera **una fila por
+(sorteo, candidato)**. La Granjita pasa a ~371.000 filas (10.104 sorteos × 37 candidatos, tras un
+warmup de 100). El objetivo es binario: 1 solo para el número que salió.
+
+Features por candidato (13, todas causales): `gap`, `freq_10/50/100`, `freq_total`, `freq_wd`,
+`freq_hora`, `prob_trans_all`, `prob_trans_same_day`, `es_prev`, `dif_ciclica_prev`,
+`rank_freq_10/50`.
+
+**Resultado (La Granjita, 3 folds):**
+
+| Modelo | Top-25 | IC 95 % |
+|---|---:|---|
+| Azar | 67,57 % | — |
+| Markov (1.er orden) | 71,67 % | [70,66–72,66] |
+| **Ranking LightGBM (binary)** | **75,86 %** | **[74,94–76,81]** |
+| Ranking LightGBM (lambdarank) | 75,54 % | [74,59–76,48] |
+
+### Por qué funciona: anti-repetición
+
+El histórico evita repetir números recientes. Frente a un sorteo iid (ratio 1,0):
+
+| Lotería | Repetición lag-1 (× iid) | Ranking vs Markov |
+|---|---:|---|
+| `la_granjita` | 0,32 | 75,86 % vs 71,67 % |
+| `selva_plus` | 0,04 | 77,99 % vs 67,31 % |
+| `lotto_activo_rd` | 0,70 | 67,00 % vs 67,11 % |
+
+La ganancia es proporcional a la anti-repetición. En `lotto_activo_rd` (más parecido a iid) el
+ranking no aporta. **Conclusión honesta:** la señal existe en el histórico, pero puede ser una
+propiedad de cómo se publican/recogen los resultados y no una ley de la lotería. El modelo es
+causal (probado permutando el objetivo y barajando la secuencia), pero hay que vigilar si el
+patrón se mantiene con datos nuevos.

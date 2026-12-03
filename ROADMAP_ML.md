@@ -50,7 +50,7 @@
 - [x] `knn`
 - [x] `xgboost`
 - [x] `lightgbm`
-- [x] `catboost` — instalado en `.venv` (`catboost 1.2.10`); con `python3` del sistema se omite solo.
+- [x] ~~`catboost`~~ — se probó en `.venv` (67,55 % Top-25 ≈ azar) y se retiró en la Etapa E.
 - [ ] `MLP`/`LSTM` — descartado por ahora: sin señal real no se justifica.
 
 ### Fase 3 — Integración en la UI ✅

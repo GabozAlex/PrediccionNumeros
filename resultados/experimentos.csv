@@ -8,3 +8,8 @@ fecha,commit,loteria,splits,n_features,features_hash,modelo,top5,top10,top25,log
 2026-12-01T23:36:45,e6986b0,la_granjita,3,11,b035c08baddd,Extra Trees,0.133571,0.28125,0.701081,5.489744,0.698234,0.71805,
 2026-12-01T23:36:45,e6986b0,la_granjita,3,11,b035c08baddd,Extra Trees + Markov α=0.5,0.137395,0.279272,0.697257,3.893424,0.686807,0.707424,
 2026-12-01T23:36:45,e6986b0,la_granjita,3,11,b035c08baddd,Extra Trees + Markov α=0.7,0.136999,0.282437,0.702532,4.018398,0.692674,0.712932,
+2026-12-02T23:29:00,6c70faf,la_granjita,3,13,59e5a9faebb6,Baseline (azar),0.135135,0.27027,0.675676,nan,,,
+2026-12-02T23:29:00,6c70faf,la_granjita,3,13,59e5a9faebb6,Markov (1er orden),0.13981,0.274092,0.716693,nan,0.706595,0.726554,
+2026-12-02T23:29:00,6c70faf,la_granjita,3,13,59e5a9faebb6,Frecuencia acumulada,0.132965,0.258689,0.680885,nan,0.671486,0.69015,
+2026-12-02T23:29:00,6c70faf,la_granjita,3,13,59e5a9faebb6,Ranking LightGBM (binary),0.167062,0.332412,0.758557,3.599566,0.749376,0.768126,
+2026-12-02T23:29:00,6c70faf,la_granjita,3,13,59e5a9faebb6,Ranking LightGBM (lambdarank),0.165613,0.318984,0.755398,3.585088,0.745851,0.764822,

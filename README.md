@@ -80,6 +80,28 @@ CatBoost se evaluó en un venv aislado (PEP 668 impide instalarlo en el Python d
 **no aportó**: 67,55 % de Top-25, indistinguible del azar. Se retiró del registry para no
 mantener una dependencia y un entorno extra. Sigue disponible en el historial de git.
 
+### Formato largo por candidato (Etapa D)
+
+`ml_ranking.py` cambia la formulación: en vez de una fila por sorteo, genera **una fila por
+(sorteo, candidato)** (~371.000 filas en La Granjita) y entrena LightGBM binario o `lambdarank`.
+Cada número recibe features propias y causales: gap desde su última aparición, frecuencia reciente,
+P(candidato | anterior), preferencia por día/hora y relación con el sorteo previo.
+
+```bash
+python3 ml_ranking.py --loteria la_granjita --splits 3
+python3 ml_ranking.py --loteria la_granjita --modelos binary --no-registro
+python3 ml_ranking.py --loteria la_granjita --solo-dataset
+```
+
+En La Granjita (3 folds): **75,86 % Top-25** [74,94–76,81] frente a **71,67 %** de Markov
+[70,66–72,66] y 67,57 % del azar. El IC no se solapa: es la primera formulación que supera a
+Markov de forma significativa.
+
+**Advertencia:** la ganancia se explica por la **anti-repetición** del histórico (un número repite
+al sorteo siguiente mucho menos de lo que dicta el azar). La mejora escala con ese efecto
+(`selva_plus` 78,0 %; `lotto_activo_rd`, más iid, 67,0 %), así que puede ser una propiedad de cómo
+se publican/recogen los resultados y no una ley de la lotería. Ver `DATOS_ML.md` §9.
+
 ### Entrenar
 
 Desde la UI: elegir `ML: <modelo>` → **Predecir**. Si el modelo no existe, la app ofrece entrenarlo
