@@ -49,6 +49,10 @@ for _a in ANIMALES_38:
     _idx += 1
 ANIMAL_A_NUM_INT["BALLENA"] = 37
 
+# Alias de nombres: el scraper publica "ZEBRA" (inglés) pero el diccionario usa
+# "CEBRA". Sin esto, Num_Int queda nulo y la fila se descarta en silencio.
+ALIAS_ANIMALES = {"ZEBRA": "CEBRA"}
+
 NUM_INT_A_ANIMAL = {v: k for k, v in ANIMAL_A_NUM_INT.items()}
 
 GRUPOS_ANIMALES = {
@@ -224,6 +228,7 @@ def load_and_prepare_data(excel_file, analizador):
     """Carga datos desde excel y aplica limpieza + feature engineering comun."""
     datos = pd.read_excel(excel_file)
     datos['Animal'] = datos['Animal'].astype(str).str.strip().str.upper()
+    datos['Animal'] = datos['Animal'].replace(ALIAS_ANIMALES)
     datos['Numero'] = pd.to_numeric(datos['Numero'], errors='coerce')
     if datos['Numero'].isna().sum() > 0:
         # Use the analyzer's logger when available, fallback to printing
