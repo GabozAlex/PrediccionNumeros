@@ -2,7 +2,8 @@
 Etapa D — Formato largo por candidato (la apuesta).
 
 En lugar de una fila por sorteo, se construye una fila por (sorteo, candidato):
-10.104 sorteos x 37 clases ~= 374.000 filas, con y=1 solo para el número que salió.
+12.442 sorteos x 38 clases ~= 469.000 filas (tras warmup), con y=1 solo para
+el número que salió.
 
 Todas las features de un candidato se calculan SOLO con sorteos anteriores:
 gap, frecuencias recientes, P(candidato | anterior), preferencia por día/hora,
