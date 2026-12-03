@@ -6,14 +6,15 @@
 > se decide si algo se queda o se revierte.
 >
 > **Estado:** etapas **A–E ejecutadas** (2026-12-01/02). D encontró una señal real en el
-> histórico, explicada por anti-repetición (ver D.4).
-> **Base medida:** `main` @ `6c70faf` + Etapa D · **44/44 tests OK**
+> histórico, explicada por anti-repetición (D.4) y **validada prospectivamente** con 2.028
+> sorteos nuevos (D.5). Se corrigió un bug que borraba la clase 23 (D.6).
+> **Base medida:** `main` @ `e0d45c0` + corrección ZEBRA · **50/50 tests OK**
 
 ---
 
 ## 0. Regla de decisión (se aplica a todo lo que sigue)
 
-Sin esta regla, cada cambio se vuelve opinión. Con 37 clases y ~2.700 sorteos de test por fold,
+Sin esta regla, cada cambio se vuelve opinión. Con **38 clases** y ~2.700 sorteos de test por fold,
 el error estándar del Top-25 es **≈ 0,9 puntos**; por tanto:
 
 | Resultado en walk-forward | Veredicto |
@@ -23,11 +24,12 @@ el error estándar del Top-25 es **≈ 0,9 puntos**; por tanto:
 | Empeora el logloss sin mejorar Top-k | Se revierte |
 | Mejora solo en un fold | Se revierte (inestable) |
 
-**Referencia antes de D (2026-12-01):** `Markov (1.er orden)` → **70,66 %** Top-25,
-IC 95 % [69,61–71,66]. Con las 11 features, ningún modelo ancho separaba su IC del de Markov.
-**Mejor actual (2026-12-02, Etapa D):** `Ranking LightGBM (binary)` → **75,86 %**
-[74,94–76,81] en La Granjita. Ver D.4: la mejora se explica por anti-repetición del histórico.
-**Azar:** 67,57 %.
+**Referencia corregida (2026-12-02):** `Markov (1.er orden)` → **70,04 %** Top-25,
+IC 95 % [69,07–71,03] en el pipeline de ranking (69,04 % [67,96–70,08] en `ml_eval`).
+**Mejor actual:** `Ranking LightGBM (binary)` → **75,05 %** [74,20–75,86] en walk-forward
+corregido, y **74,46 %** en la validación prospectiva con 2.028 sorteos reales.
+Ver D.5: la señal persiste, pero **a 30× ningún Top-k es rentable**.
+**Azar:** 65,79 %.
 
 > Antes de la limpieza se citaba `ET + Markov (α=0,5)` = 71,02 %. Con el conjunto de 11
 > features ese valor baja a 69,73 %: el 71,02 % no era reproducible y estaba dentro del ruido.
@@ -39,7 +41,7 @@ conjunto de features y métricas. Un cambio sin fila en ese CSV no existe.
 
 ## 1. Inventario de problemas
 
-Evidencia medida sobre La Granjita (10.104 filas útiles, 37 clases), no impresiones.
+Evidencia medida sobre La Granjita (12.418 filas útiles, 38 clases), no impresiones.
 
 ### P0 — Riesgo de proceso
 
@@ -217,9 +219,11 @@ features, mismo rendimiento y menos ruido. Documentado en `DATOS_ML.md`.
 Cambiar de **una fila por sorteo** a **una fila por (sorteo, candidato)**:
 
 ```
-10.104 sorteos × 37 clases ≈ 371.000 filas (tras warmup)
+12.442 sorteos × 38 clases ≈ 469.000 filas (tras warmup)
 y = 1 si el candidato fue el número sorteado, 0 si no
 ```
+
+Para la corrida histórica hasta 2026-06-12 son 10.414 sorteos × 38 ≈ 396.000 filas.
 
 Así cada estadística "por número" cabe como columna legítima:
 
@@ -241,18 +245,19 @@ Así cada estadística "por número" cabe como columna legítima:
 - [x] Puntuar candidatos → Top-k, con IC 95 % por block bootstrap de días.
 - [x] Mismos folds por fecha que `ml_eval.py`; registro en `resultados/experimentos.csv`.
 
-### D.3 Resultado (La Granjita, 3 folds)
+### D.3 Resultado (La Granjita, 3 folds, datos corregidos)
 
 | Modelo | Top-5 | Top-10 | Top-25 | IC 95 % Top-25 | LogLoss |
 |---|---:|---:|---:|---|---:|
-| Azar | 13,51 % | 27,03 % | 67,57 % | — | — |
-| Markov (1.er orden) | 13,98 % | 27,41 % | 71,67 % | [70,66–72,66] | — |
-| Frecuencia acumulada | 13,30 % | 25,87 % | 68,09 % | [67,15–69,02] | — |
-| **Ranking LightGBM (binary)** | 16,71 % | 33,24 % | **75,86 %** | **[74,94–76,81]** | 3,5996 |
-| Ranking LightGBM (lambdarank) | 16,56 % | 31,90 % | 75,54 % | [74,59–76,48] | 3,5851 |
+| Azar | 13,16 % | 26,32 % | 65,79 % | — | — |
+| Markov (1.er orden) | 14,01 % | 27,33 % | 70,04 % | [69,07–71,03] | — |
+| Frecuencia acumulada | 13,00 % | 25,27 % | 66,46 % | [65,62–67,33] | — |
+| **Ranking LightGBM (binary)** | 16,39 % | 31,68 % | **75,05 %** | **[74,20–75,86]** | 3,6273 |
+| Ranking LightGBM (lambdarank) | 14,95 % | 30,72 % | 73,57 % | [72,66–74,45] | 3,6163 |
 
-**Cumple el criterio de cierre:** 75,86 % > 72,8 % y el IC no se solapa con Markov
-(74,94 > 72,66). La mejora es de **+4,2 pts** sobre Markov y **+8,3 pts** sobre el azar.
+**Cumple el criterio de cierre:** 75,05 % > 72,8 % y el IC no se solapa con Markov
+(74,20 > 71,03). La mejora es de **+5,01 pts** sobre Markov y **+9,26 pts** sobre el azar.
+Los números anteriores (75,86 % / 71,67 % / 67,57 %) excluían la clase 23; ver D.6.
 
 ### D.4 El hallazgo incómodo: anti-repetición
 
@@ -261,7 +266,7 @@ sorteo siguiente mucho menos de lo que dicta el azar**:
 
 | Lotería | Repetición lag-1 (× iid) | Ranking Top-25 | Markov | Azar |
 |---|---:|---:|---:|---:|
-| `la_granjita` | 0,32 | **75,86 %** | 71,67 % | 67,57 % |
+| `la_granjita` | 0,32 | **75,05 %** | 70,04 % | 65,79 % |
 | `selva_plus` | 0,04 | **77,99 %** | 67,31 % | 65,79 % |
 | `lotto_activo_rd` | 0,70 | 67,00 % | 67,11 % | 65,79 % |
 
@@ -274,9 +279,64 @@ puede ser una propiedad de cómo se publican/recogen los resultados, no una ley 
 - Barajar la secuencia completa y reconstruir features → 68,9 % (dentro del ruido).
 - Test unitario: cambiar un sorteo futuro no altera las features de uno anterior.
 
-**Decisión:** se conserva `ml_ranking.py` y se documenta. Es la primera formulación que supera a
-Markov con IC disjunto, pero la causa es la anti-repetición del dato. Falta exponerlo en la UI y
-comprobar si el patrón se mantiene con datos nuevos.
+### D.5 Validación prospectiva (modelo congelado)
+
+Para no esperar meses, se usó el hueco real entre el corte de entrenamiento y hoy:
+
+- **2.028 sorteos** reales, 2026-06-13 → 2026-12-02 (12/día; los días 25–28 de junio no están
+  publicados en la fuente).
+- El modelo se entrenó **solo con sorteos ≤ 2026-06-12** y no se reentrenó.
+- Script reproducible: `ml_prospectivo.py --loteria la_granjita --corte 2026-06-12 --pago 30`.
+
+| Modelo | Top-25 | IC 95 % | Top-5 |
+|---|---:|---|---:|
+| Azar | 65,79 % | — | 13,16 % |
+| Markov (1.er orden) | 69,18 % | — | 14,45 % |
+| **Ranking congelado** | **74,46 %** | **[≈72,6–76,4]** | 16,42 % |
+
+Por mes, el Top-25 se mantuvo entre **70,3 % y 80,0 %** (diciembre solo tiene 24 sorteos:
+62,5 %). **La señal persiste fuera de muestra**, no era una casualidad del walk-forward.
+
+### La parte económica: a 30× no se gana
+
+Acertar el Top-25 no es lo mismo que ganar dinero. Con pago bruto **30×**, cubrir k animales
+exige acertar más de **k/30** para no perder. Resultado de los 2.028 sorteos, 1 unidad por animal:
+
+| Cobertura | Aciertos | Neto | ROI | IC 95 % ROI | Peor racha | Drawdown |
+|---|---:|---:|---:|---|---:|---:|
+| Top-5 | 333 | −150 | **−1,5 %** | [−11,2 %, +9,2 %] | 30 | 835 |
+| Top-10 | 637 | −1.170 | −5,8 % | [−11,5 %, +0,7 %] | 19 | 1.390 |
+| Top-15 | 965 | −1.470 | −4,8 % | [−9,6 %, −0,1 %] | 10 | 1.695 |
+| Top-20 | 1.255 | −2.910 | −7,2 % | [−10,4 %, −3,8 %] | 10 | 3.030 |
+| Top-25 | 1.510 | −5.400 | **−10,7 %** | [−12,9 %, −8,3 %] | 5 | 5.430 |
+
+- **Cubrir 25 es la peor estrategia económica**: necesita 83,3 % de acierto y el modelo da 74,5 %.
+  Se falla menos, pero se pierde más.
+- **Top-5 y Top-10 son las únicas near break-even**: el ROI no se distingue de cero.
+- Modo "ganancia fija" (repartir 1 unidad entre k): EV −1,48 % (k=5), −5,77 % (k=10),
+  −10,65 % (k=25); probabilidad de terminar en negativo tras 2.028 sorteos: 60,9 %, 96,7 % y 100 %.
+- Sensibilidad al pago para Top-5: 28× = −8,0 %, 29× = −4,8 %, **30× = −1,5 %**,
+  32× = +5,1 %, 35× = +14,9 %. Top-25 solo se vuelve positivo desde ~35×.
+- **Conclusión:** el modelo ordena mejor que el azar y que Markov, pero **no vence al margen de la
+  casa a 30×**. Para que sea rentable hace falta un pago ≥ 32× o subir el acierto. El IC del ROI
+  incluye cero en Top-5/Top-10, así que ni siquiera hay evidencia de ganancia.
+
+### D.6 Bug corregido: ZEBRA vs CEBRA (clase 23)
+
+El scraper publica **`ZEBRA`**, pero el diccionario interno usa **`CEBRA`** (número 23).
+`load_and_prepare_data` dejaba `Num_Int = NaN` y **borraba la fila en silencio**:
+
+- 286 sorteos históricos y 52 del test quedaban fuera.
+- La clase 23 no existía para el modelo: eran 37 clases y el azar del Top-25 parecía 67,57 %.
+- Con la corrección son **38 clases**, el azar real es **65,79 %**, y todos los números anteriores
+  de La Granjita quedan superados.
+
+**Fix:** `ALIAS_ANIMALES = {"ZEBRA": "CEBRA"}` en `utils.py`, aplicado al cargar, con
+`tests/test_animal_alias.py`. Los 2.028 sorteos reales se agregaron al Excel
+(12.442 filas, 0 duplicados) y los 7 modelos se reentrenaron con la clase 23 incluida.
+
+**Decisión:** se conserva `ml_ranking.py` y `ml_prospectivo.py`. La señal es real y persiste,
+pero la rentabilidad depende del pago. Falta exponerlo en la UI y confirmar el multiplicador real.
 
 ---
 
@@ -325,8 +385,12 @@ comprobar si el patrón se mantiene con datos nuevos.
 | 2026-12-01 | C | Modelos con features viejas se ignoran al cargar | evita error de forma silencioso |
 | 2026-12-01 | E | Aviso de incertidumbre, comparador, reentrenamiento y CHANGELOG | 38/38 tests OK |
 | 2026-12-01 | E.5 | CatBoost retirado; 7 modelos de La Granjita reentrenados | RF 70,27 % · KNN 66,75 % |
-| 2026-12-02 | D | Formato largo (371k filas) con LightGBM binary/lambdarank | **75,86 %** Top-25, IC [74,94–76,81] |
+| 2026-12-02 | D | Formato largo (469k filas con 38 clases) con LightGBM binary/lambdarank | **75,05 %** Top-25, IC [74,20–75,86] |
 | 2026-12-02 | D.4 | Auditoría: la mejora viene de anti-repetición del histórico | `lotto_activo_rd` no gana; `selva_plus` 78,0 % |
+| 2026-12-02 | D.5 | Validación prospectiva con 2.028 sorteos reales (modelo congelado) | 74,46 % Top-25; persiste 6 meses |
+| 2026-12-02 | D.5 | Economía a 30×: ningún Top-k rentable; Top-25 −10,7 % | Top-5 −1,5 %; 32× lo vuelve +5,1 % |
+| 2026-12-02 | D.6 | Bug ZEBRA/CEBRA borraba la clase 23 en silencio | 286+52 sorteos recuperados; azar 65,79 % |
+| 2026-12-02 | D.6 | 2.028 sorteos reales agregados; 7 modelos reentrenados con 38 clases | 12.442 filas; suite 50/50 |
 
 ---
 

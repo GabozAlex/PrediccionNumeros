@@ -6,31 +6,57 @@ El proyecto no usa versiones semánticas todavía; se agrupa por fecha.
 ## [2026-12-02]
 
 ### Añadido
-- `ml_ranking.py`: **formato largo por candidato** (sorteo × 37 ≈ 371k filas) con features
-  causales por número (gap, frecuencias, transiciones, día/hora) y evaluación walk-forward.
+- `ml_ranking.py`: **formato largo por candidato** (sorteo × 38 ≈ 469k filas con los datos
+  actuales) con features causales por número (gap, frecuencias, transiciones, día/hora) y
+  evaluación walk-forward.
+- `ml_prospectivo.py`: **validación prospectiva** con el modelo congelado en una fecha y
+  simulación económica según el multiplicador de pago.
 - LightGBM binario y `lambdarank`, comparados contra Markov, frecuencia y azar con IC 95 %.
 - `diagnostico_repeticion()`: mide la anti-repetición del histórico frente a un sorteo iid.
-- `tests/test_ml_ranking.py` (6 tests): forma, gap causal, independencia del futuro, rangos y
-  métricas de ranking sin regalar aciertos por empates.
+- Tests: `test_ml_ranking.py` (6), `test_ml_prospectivo.py` (5) y `test_animal_alias.py` (1).
+- **2.028 sorteos reales** de La Granjita (2026-06-13 → 2026-12-02) agregados al Excel. Los días
+  25–28 de junio no están publicados en la fuente.
+
+### Corregido
+- **Bug ZEBRA/CEBRA:** el scraper devuelve `ZEBRA` y el diccionario usa `CEBRA` (número 23);
+  `load_and_prepare_data` borraba esas filas en silencio (286 históricas + 52 del test). Se añadió
+  `ALIAS_ANIMALES` en `utils.py`. Ahora hay **38 clases** y el azar real del Top-25 es **65,79 %**
+  (antes se calculaba 67,57 % con 37 clases). Los números anteriores quedan superados.
+- Todos los modelos de La Granjita se reentrenaron con la clase 23 incluida.
 
 ### Medido
-La Granjita, 3 folds, Top-25:
+Walk-forward corregido, La Granjita, 3 folds:
 
-| Modelo | Top-25 | IC 95 % |
-|---|---:|---|
-| Azar | 67,57 % | — |
-| Markov (1.er orden) | 71,67 % | [70,66–72,66] |
-| **Ranking LightGBM (binary)** | **75,86 %** | **[74,94–76,81]** |
-| Ranking LightGBM (lambdarank) | 75,54 % | [74,59–76,48] |
+| Modelo | Top-5 | Top-10 | Top-25 | IC 95 % |
+|---|---:|---:|---:|---|
+| Azar | 13,16 % | 26,32 % | 65,79 % | — |
+| Markov (1.er orden) | 14,01 % | 27,33 % | 70,04 % | [69,07–71,03] |
+| **Ranking LightGBM (binary)** | 16,39 % | 31,68 % | **75,05 %** | **[74,20–75,86]** |
+| Ranking LightGBM (lambdarank) | 15,60 % | 30,61 % | 73,52 % | [72,55–74,45] |
 
-Cumple el criterio de cierre (> 72,8 % y IC disjunto de Markov).
+**Prospectivo** (modelo congelado en 2026-06-12, 2.028 sorteos nuevos): Top-25 **74,46 %** vs
+Markov 69,18 % vs azar 65,79 %. Persiste entre 70,3 % y 80,0 % por mes.
+
+**Economía a 30×** (1 unidad por animal): Top-5 −1,5 % [−11,2 %, +9,2 %], Top-10 −5,8 %,
+Top-25 −10,7 %. Ningún Top-k es rentable a 30×; a 32× el Top-5 pasa a +5,1 %.
+
+### Reentrenamiento (holdout 25 %, 38 clases)
+| Modelo | Top-5 | Top-10 | Top-25 |
+|---|---:|---:|---:|
+| Regresión Logística | 13,56 % | 27,38 % | 68,28 % |
+| XGBoost | 14,59 % | 27,73 % | 68,05 % |
+| HistGradientBoosting | 14,72 % | 27,57 % | 68,02 % |
+| KNN | 13,40 % | 27,18 % | 67,15 % |
+| LightGBM | 14,62 % | 28,24 % | 66,99 % |
+| Random Forest | 14,11 % | 28,12 % | 66,96 % |
+| Extra Trees | 13,43 % | 27,18 % | 66,54 % |
 
 ### Advertencia
 La mejora se explica por **anti-repetición** del histórico: un número repite al sorteo siguiente
 mucho menos de lo que dicta el azar. La ganancia escala con ese efecto (`selva_plus` 78,0 %;
 `lotto_activo_rd`, más iid, 67,0 %). Puede ser una propiedad de cómo se publican/recogen los
-resultados, no una ley de la lotería. El modelo es causal, pero hay que comprobar si el patrón
-persiste con datos nuevos.
+resultados, no una ley de la lotería. El ranking ordena mejor, pero **a 30× no vence al margen de
+la casa**: el multiplicador real de pago es la variable decisiva.
 
 ## [2026-12-01]
 

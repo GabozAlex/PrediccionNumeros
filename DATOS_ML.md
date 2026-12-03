@@ -13,7 +13,7 @@ Un archivo Excel por lotería en `data/`, con columnas `Fecha`, `Hora`, `Animal`
 | Lotería (slug) | Archivo | Filas | Clases | Rango | Sorteos/día |
 |---|---|---:|---:|---|---:|
 | `lotto_activo` | `data/LottoActivoINT.xlsx` | 12.094 | 38 | 2024-01-02 → 2026-11-29 | 12 |
-| `la_granjita` | `data/LaGranjita.xlsx` | 10.128 | 37 | 2024-01-02 → 2026-06-12 | 12 |
+| `la_granjita` | `data/LaGranjita.xlsx` | 12.442 | 38 | 2024-01-02 → 2026-12-02 | 12 |
 | `selva_plus` | `data/SelvaPlus.xlsx` | 11.482 | 38 | 2024-01-02 → 2026-08-30 | 12 |
 | `lotto_rd_int` | `data/LottoActivoRDInt.xlsx` | 17.804 | 38 | 2022-02-21 → 2026-06-10 | 12 |
 | `lotto_activo_rd` | `data/LottoActivoRD.xlsx` | 10.678 | 38 | 2024-01-02 → 2026-06-10 | 12 |
@@ -27,19 +27,19 @@ Las filas son **sorteos**, no días. La Granjita tiene 12 sorteos diarios.
 2. `Numero` → numérico; los inválidos se descartan.
 3. `Timestamp` = `Fecha` + `Hora`; las filas sin fecha válida se descartan.
 4. Se ordena por `Timestamp`.
-5. `Num_Int` = mapeo fijo animal → entero:
+5. `Animal` = alias (`ALIAS_ANIMALES`: `ZEBRA` → `CEBRA`) y luego mapeo fijo animal → entero:
    - `DELFIN = 0`, `BALLENA = 37`, el resto 1–36 según `ANIMALES_38`.
-   - Animales sin mapeo se descartan (en La Granjita aparece `ZEBRA`).
+   - Animales sin mapeo se descartan (con el alias ya no se pierde ningún sorteo de La Granjita).
 6. `agregar_caracteristicas_avanzadas()` calcula todas las columnas derivadas. El modelo
    **solo consume las 11 de `SAFE_*_FEATURES`**.
 
 ### Ejemplo medido: La Granjita
 
-- Registros crudos: **10.128**
-- Registros útiles para ML: **10.104** (se pierden los primeros 24 por `Lag_24_Num`)
-- Clases presentes: **37 de 38**. Falta el número **23**.
+- Registros crudos: **12.442**
+- Registros útiles para ML: **12.418** (se pierden los primeros 24 por `Lag_24_Num`)
+- Clases presentes: **38 de 38**, incluida la **23 (CEBRA/ZEBRA)**.
 - Nulos en la matriz de features: **0**.
-- Matriz `X`: 10.104 × **11** · ~1 MB en memoria.
+- Matriz `X`: 12.418 × **11** · ~1,2 MB en memoria.
 
 ## 3. Variable objetivo (`y`)
 
@@ -151,20 +151,20 @@ modelos/<lotería>/_ultimo_<modelo>.json
 El `_meta.pkl` guarda `le_y` (mapa índice → animal), la lista de features, las métricas de holdout,
 la fecha (`entrenado_hasta`) y el timestamp. `modelos/` está en `.gitignore`: son locales.
 
-**Modelos actuales de La Granjita** (reentrenados el 2026-12-01 con las 11 features; holdout 75/25):
+**Modelos actuales de La Granjita** (reentrenados el 2026-12-02 con las 11 features y 38 clases;
+holdout 75/25):
 
 | Modelo | Top-25 holdout |
 |---|---:|
-| Random Forest | 70,27 % |
-| HistGradientBoosting | 70,11 % |
-| Logistic Regression | 70,03 % |
-| Extra Trees | 69,99 % |
-| XGBoost | 68,96 % |
-| LightGBM | 68,41 % |
-| KNN | 66,75 % (por debajo del azar, 67,57 %) |
+| Logistic Regression | 68,28 % |
+| XGBoost | 68,05 % |
+| HistGradientBoosting | 68,02 % |
+| KNN | 67,15 % |
+| LightGBM | 66,99 % |
+| Random Forest | 66,96 % |
+| Extra Trees | 66,54 % |
 
-Los siete cargan sin aviso de desactualización. El KNN no aporta y se mantiene solo por completitud
-del registry.
+Azar con 38 clases: 65,79 %. Los siete cargan sin aviso de desactualización.
 
 **Modelos desactualizados:** al cargar, `cargar_modelo_entrenado()` compara la lista de features
 guardada con la actual. Si no coincide (por ejemplo, un `.pkl` de antes de la limpieza), lo
@@ -179,21 +179,54 @@ mantener una dependencia y un entorno extra. El código sigue en el historial de
 ## 9. Etapa D: formato largo por candidato
 
 `ml_ranking.py` cambia la formulación: en vez de una fila por sorteo, genera **una fila por
-(sorteo, candidato)**. La Granjita pasa a ~371.000 filas (10.104 sorteos × 37 candidatos, tras un
-warmup de 100). El objetivo es binario: 1 solo para el número que salió.
+(sorteo, candidato)**. Con los datos actuales son **12.442 sorteos × 38 candidatos ≈ 469.000
+filas** (tras un warmup de 100); para la corrida histórica hasta 2026-06-12, 10.414 × 38 ≈ 396.000.
+El objetivo es binario: 1 solo para el número que salió.
 
 Features por candidato (13, todas causales): `gap`, `freq_10/50/100`, `freq_total`, `freq_wd`,
 `freq_hora`, `prob_trans_all`, `prob_trans_same_day`, `es_prev`, `dif_ciclica_prev`,
 `rank_freq_10/50`.
 
-**Resultado (La Granjita, 3 folds):**
+**Resultado walk-forward (La Granjita, 3 folds, datos corregidos):**
 
-| Modelo | Top-25 | IC 95 % |
-|---|---:|---|
-| Azar | 67,57 % | — |
-| Markov (1.er orden) | 71,67 % | [70,66–72,66] |
-| **Ranking LightGBM (binary)** | **75,86 %** | **[74,94–76,81]** |
-| Ranking LightGBM (lambdarank) | 75,54 % | [74,59–76,48] |
+| Modelo | Top-5 | Top-10 | Top-25 | IC 95 % Top-25 |
+|---|---:|---:|---:|---|
+| Azar | 13,16 % | 26,32 % | 65,79 % | — |
+| Markov (1.er orden) | 14,01 % | 27,33 % | 70,04 % | [69,07–71,03] |
+| **Ranking LightGBM (binary)** | 16,39 % | 31,68 % | **75,05 %** | **[74,20–75,86]** |
+| Ranking LightGBM (lambdarank) | 15,60 % | 30,61 % | 73,52 % | [72,55–74,45] |
+
+### Validación prospectiva (modelo congelado)
+
+`ml_prospectivo.py` entrena solo con sorteos ≤ `--corte` y evalúa los posteriores. Con el corte en
+2026-06-12 y **2.028 sorteos reales** nuevos (2026-06-13 → 2026-12-02):
+
+| Modelo | Top-25 | Top-5 |
+|---|---:|---:|
+| Azar | 65,79 % | 13,16 % |
+| Markov | 69,18 % | 14,45 % |
+| **Ranking congelado** | **74,46 %** | 16,42 % |
+
+El Top-25 se mantuvo entre **70,3 % y 80,0 %** por mes (diciembre, con 24 sorteos, 62,5 %).
+**La señal persiste fuera de muestra.** Faltan los días 25–28 de junio: no están publicados.
+
+### Economía: a 30× no se gana
+
+Con pago bruto 30×, cubrir k animales exige acertar más de k/30. Sobre los 2.028 sorteos, con
+1 unidad por animal:
+
+| Cobertura | Aciertos | Neto | ROI | IC 95 % ROI |
+|---|---:|---:|---:|---|
+| Top-5 | 333 | −150 | **−1,5 %** | [−11,2 %, +9,2 %] |
+| Top-10 | 637 | −1.170 | −5,8 % | [−11,5 %, +0,7 %] |
+| Top-15 | 965 | −1.470 | −4,8 % | [−9,6 %, −0,1 %] |
+| Top-20 | 1.255 | −2.910 | −7,2 % | [−10,4 %, −3,8 %] |
+| Top-25 | 1.510 | −5.400 | **−10,7 %** | [−12,9 %, −8,3 %] |
+
+Cubrir 25 es lo peor económicamente: se falla menos, pero se pierde más. Top-5/Top-10 quedan
+cerca del break-even, sin evidencia de ganancia (el IC del ROI incluye cero). A 32× el Top-5 pasa
+a +5,1 %; a 35× el Top-25 recién se vuelve positivo. **El multiplicador real es la variable
+decisiva.**
 
 ### Por qué funciona: anti-repetición
 
@@ -201,12 +234,19 @@ El histórico evita repetir números recientes. Frente a un sorteo iid (ratio 1,
 
 | Lotería | Repetición lag-1 (× iid) | Ranking vs Markov |
 |---|---:|---|
-| `la_granjita` | 0,32 | 75,86 % vs 71,67 % |
+| `la_granjita` | 0,32 | 75,05 % vs 70,04 % |
 | `selva_plus` | 0,04 | 77,99 % vs 67,31 % |
 | `lotto_activo_rd` | 0,70 | 67,00 % vs 67,11 % |
 
 La ganancia es proporcional a la anti-repetición. En `lotto_activo_rd` (más parecido a iid) el
-ranking no aporta. **Conclusión honesta:** la señal existe en el histórico, pero puede ser una
+ranking no aporta. **Conclusión honesta:** la señal existe y persiste, pero puede ser una
 propiedad de cómo se publican/recogen los resultados y no una ley de la lotería. El modelo es
-causal (probado permutando el objetivo y barajando la secuencia), pero hay que vigilar si el
-patrón se mantiene con datos nuevos.
+causal (probado permutando el objetivo y barajando la secuencia).
+
+### Bug corregido: ZEBRA vs CEBRA
+
+El scraper publica `ZEBRA`; el diccionario interno usa `CEBRA` (número 23). `load_and_prepare_data`
+dejaba `Num_Int = NaN` y borraba esas filas: 286 históricas y 52 del test. Por eso antes había 37
+clases y el azar del Top-25 se calculaba como 67,57 %. Con el alias corregido
+(`ALIAS_ANIMALES` en `utils.py`) son **38 clases** y el azar real es **65,79 %**. Todos los
+números de La Granjita anteriores a esta corrección quedan superados.
