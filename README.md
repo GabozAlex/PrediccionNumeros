@@ -119,6 +119,87 @@ al sorteo siguiente mucho menos de lo que dicta el azar). La mejora escala con e
 (`selva_plus` 78,0 %; `lotto_activo_rd`, más iid, 67,0 %), así que puede ser una propiedad de cómo
 se publican/recogen los resultados y no una ley de la lotería. Ver `DATOS_ML.md` §9.
 
+### Predecir el próximo sorteo (Top-5 por hora)
+
+El ranking no es una lista fija del día: se calcula **por sorteo** (fecha + hora), usando el
+resultado anterior y el historial. Para el próximo turno:
+
+```bash
+python3 ml_ranking.py --loteria la_granjita --siguiente --top 5
+python3 ml_ranking.py --loteria la_granjita --hora 10:00 --prev CEBRA --top 5
+python3 ml_ranking.py --loteria la_granjita --resto-dia --top 5
+```
+
+- `--siguiente`: infiere el próximo turno (si el último fue 19:00, salta al 08:00 del día siguiente).
+- `--hora 10:00`: pide ese turno; si ya pasó, lo toma como el día siguiente.
+- `--prev CEBRA`: simula que el sorteo anterior salió CEBRA (responde “si a las 9 salió X…”).
+- `--resto-dia`: el primer turno es exacto; los siguientes son **escenarios** que asumen que salió
+  el Top-1 del turno previo.
+
+Ejemplo real (2026-12-02 19:00 = GALLINA):
+
+```text
+Último resultado: GALLINA (25)
+Próximo sorteo: 2026-12-03 08:00
+
+   #  Animal        Núm    Score
+   1  TIGRE          10    3.91%
+   2  PALOMA         14    3.90%
+   3  LEON            5    3.61%
+   4  PAVO           17    3.61%
+   5  PESCADO        33    3.58%
+```
+
+### ¿Qué modelo acierta más?
+
+Walk-forward (WF) con 38 clases y 3 folds, y validación prospectiva (P) con 2.028 sorteos reales:
+
+| Modelo | Top-1 | Top-5 | Top-10 | Top-25 |
+|---|---:|---:|---:|---:|
+| **Ranking LightGBM (binary)** | 2,96 %* | **16,39 % WF / 16,42 % P** | 31,68 / 31,41 | **75,05 / 74,46** |
+| Ranking LightGBM (lambdarank) | — | 14,95 % | 30,72 | 73,57 |
+| KNN + Markov α=0,5 | — | 14,84 % | 29,91 | 70,39 |
+| Regresión Logística + Markov α=0,7 | — | 14,76 % | 28,69 | 68,57 |
+| Markov (1.er orden) | 3,55 %* | 14,01 / 14,45 | 27,33 / 28,40 | 70,04 / 69,18 |
+| Azar | 2,63 %* | 13,16 % | 26,32 % | 65,79 % |
+
+\* Top-1 del test prospectivo. El ranking gana en Top-5/10/25, pero **no en Top-1**: para acertar
+el animal exacto, Markov tuvo más aciertos (3,55 % vs 2,96 %), aunque ambos son muy ruidosos.
+
+**Ojo:** el Top-5 del ranking (16,42 %) está justo por debajo del break-even a 30× (16,67 %). El
+modelo ordena mejor, pero a 30× sigue sin ser rentable.
+
+### Cobertura Top-10 / Top-15 por hora y por lotería
+
+`analisis_cobertura_horas.py` evalúa 60 días completos en bloques walk-forward de 15 días
+(720 sorteos por lotería), con pago 30× y 1 unidad por animal de la cobertura:
+
+```bash
+python3 analisis_cobertura_horas.py --dias 60 --bloque 15
+# Excel: resultados/analisis_horas_top10_top15.xlsx
+```
+
+| Lotería | Ventana | Top-5 | Top-10 | Top-15 | Top-25 | ROI Top-10 | ROI Top-15 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| La Granjita | 2026-10-04 → 12-02 | 15,69 % | 28,75 % | 43,89 % | 71,39 % | −13,75 % | −12,22 % |
+| Lotto Activo | 2026-09-30 → 11-28 | 19,44 % | 35,28 % | 50,28 % | 76,25 % | **+5,83 %** | +0,56 % |
+| Selva Plus | 2026-07-02 → 08-30 | 17,08 % | 34,86 % | 51,53 % | 77,08 % | **+4,58 %** | **+3,06 %** |
+
+Horas con ROI positivo **en Top-10 y Top-15 a la vez** (exploratorio):
+
+- **Selva Plus:** 10:00 (Top-10 50 %, +50 %), 14:00 (43,3 %, +30 %), 16:00 (38,3 %, +15 %),
+  08:00 (36,7 %, +10 %).
+- **Lotto Activo:** 14:00 (36,7 %, +10 %; Top-15 60 %, +20 %), 16:00 (36,7 %, +10 %),
+  17:00 (38,3 %, +15 %), 15:00 (38,3 %, +15 %), 18:00 (38,3 %, +15 %).
+- **La Granjita:** solo 09:00 (Top-10 40 %, +20 %; Top-15 53,3 %, +6,7 %), pero el global del
+  período es negativo.
+
+**Cautela estadística:** cada hora tiene solo 60 sorteos (±10–13 puntos de IC). El ROI global de
+Lotto Activo [+0,56 %] tiene IC 95 % ≈ [−4,4 %, +16,5 %] y el de Selva Plus ≈ [−5,6 %, +15,2 %]:
+los dos incluyen cero. Solo Selva Plus 10:00 con Top-10 tiene el límite inferior del IC (37,7 %)
+por encima del break-even (33,3 %), y al comparar 72 horas/modelo puede ser azar. Son **pistas
+para probar con stake pequeño**, no una confirmación.
+
 ### Entrenar
 
 Desde la UI: elegir `ML: <modelo>` → **Predecir**. Si el modelo no existe, la app ofrece entrenarlo

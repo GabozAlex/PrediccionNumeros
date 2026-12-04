@@ -338,6 +338,24 @@ El scraper publica **`ZEBRA`**, pero el diccionario interno usa **`CEBRA`** (nú
 **Decisión:** se conserva `ml_ranking.py` y `ml_prospectivo.py`. La señal es real y persiste,
 pero la rentabilidad depende del pago. Falta exponerlo en la UI y confirmar el multiplicador real.
 
+### D.7 Cobertura Top-10/15 por hora en tres loterías (exploratorio)
+
+`analisis_cobertura_horas.py` repite el análisis prospectivo en La Granjita, Lotto Activo y
+Selva Plus: 60 días completos en 4 bloques walk-forward de 15 días (720 sorteos por lotería),
+pago 30× y 1 unidad por animal de la cobertura.
+
+| Lotería | Top-5 | Top-10 | Top-15 | Top-25 | ROI Top-10 | ROI Top-15 |
+|---|---:|---:|---:|---:|---:|---:|
+| La Granjita | 15,69 % | 28,75 % | 43,89 % | 71,39 % | −13,75 % | −12,22 % |
+| Lotto Activo | 19,44 % | 35,28 % | 50,28 % | 76,25 % | **+5,83 %** | +0,56 % |
+| Selva Plus | 17,08 % | 34,86 % | 51,53 % | 77,08 % | **+4,58 %** | **+3,06 %** |
+
+Horas con ROI positivo en Top-10 y Top-15: Selva Plus 08:00, 10:00, 14:00 y 16:00; Lotto Activo
+14:00, 15:00, 16:00, 17:00 y 18:00; La Granjita solo 09:00 (global negativo). **No es una
+confirmación:** con 60 sorteos por hora el IC es de ±10–13 puntos y los ROI globales incluyen cero.
+Solo Selva Plus 10:00/Top-10 supera el break-even en el límite inferior del IC, y es 1 de 72
+comparaciones. Sirve para probar con stake pequeño y para pedir más días antes de concluir.
+
 ---
 
 ## Etapa E — Producto e ingeniería (P4/P5) ✅
@@ -351,6 +369,26 @@ pero la rentabilidad depende del pago. Falta exponerlo en la UI y confirmar el m
 - [x] **E.4** `CHANGELOG.md` con las fases 0–4 y la limpieza A/B/C.
 - [x] **E.5** CatBoost **retirado** del registry: 67,55 % de Top-25 ≈ azar y obligaba a mantener
       un venv aparte.
+- [x] **E.6** Predicción del **próximo sorteo** desde el ranking: `--siguiente`, `--hora HH:MM`,
+      `--prev ANIMAL` y `--resto-dia`. Cada sorteo usa su hora y el resultado anterior; no es una
+      lista fija del día. Tests en `tests/test_ml_ranking_siguiente.py` (6).
+
+### ¿Qué modelo acierta más?
+
+Walk-forward (WF, 3 folds) y prospectivo (P, 2.028 sorteos reales nuevos):
+
+| Modelo | Top-1 (P) | Top-5 | Top-10 | Top-25 |
+|---|---:|---:|---:|---:|
+| **Ranking LightGBM (binary)** | 2,96 % | **16,39 % WF / 16,42 % P** | **31,68 / 31,41** | **75,05 / 74,46** |
+| Ranking LightGBM (lambdarank) | — | 14,95 % WF | 30,72 WF | 73,57 WF |
+| KNN + Markov α=0,5 | — | 14,84 % WF | 29,91 WF | 70,39 WF |
+| Markov (1.er orden) | **3,55 %** | 14,01 / 14,45 | 27,33 / 28,40 | 70,04 / 69,18 |
+| Azar | 2,63 % | 13,16 % | 26,32 % | 65,79 % |
+
+**Lectura:** el ranking binario gana con claridad en Top-5/10/25 (IC de Top-25 disjunto de Markov).
+En Top-1 no gana: Markov tuvo 3,55 % vs 2,96 %, aunque ambos son ruido. Para “acertar el animal
+exacto” ningún modelo es fiable; para “que caiga dentro de los 5/25” el ranking es el mejor.
+Aun así, el Top-5 (16,42 %) sigue por debajo del break-even a 30× (16,67 %).
 
 ---
 
@@ -363,6 +401,7 @@ pero la rentabilidad depende del pago. Falta exponerlo en la UI y confirmar el m
 | C | P3.1–P3.3 | ✅ hecho | 2–3 h | Alto (deja de decidirse sobre ruido) |
 | D | P2.1–P2.2 | ✅ hecho | 3–4 h | Alto: 75,9 % Top-25, IC disjunto de Markov |
 | E | P4–P5 | ✅ hecho | 2–3 h | Medio (honestidad y mantenimiento) |
+| E.6 | Predicción del próximo sorteo por hora | ✅ hecho | 1 h | Alto (convierte el ranking en algo usable) |
 
 ## 4. Lo que esta ruta **no** promete
 
@@ -391,6 +430,8 @@ pero la rentabilidad depende del pago. Falta exponerlo en la UI y confirmar el m
 | 2026-12-02 | D.5 | Economía a 30×: ningún Top-k rentable; Top-25 −10,7 % | Top-5 −1,5 %; 32× lo vuelve +5,1 % |
 | 2026-12-02 | D.6 | Bug ZEBRA/CEBRA borraba la clase 23 en silencio | 286+52 sorteos recuperados; azar 65,79 % |
 | 2026-12-02 | D.6 | 2.028 sorteos reales agregados; 7 modelos reentrenados con 38 clases | 12.442 filas; suite 50/50 |
+| 2026-12-03 | E.6 | Predicción del próximo sorteo (`--siguiente`, `--hora`, `--prev`, `--resto-dia`) | 6 tests nuevos; suite 56/56 |
+| 2026-12-03 | D.7 | Cobertura Top-10/15 por hora en 3 loterías (60 días walk-forward) | Lotto Activo +5,8 %; Selva +4,6 %; Granjita −13,8 % (exploratorio) |
 
 ---
 

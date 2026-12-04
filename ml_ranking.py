@@ -34,7 +34,12 @@ from ml_eval import (
     registrar_experimento,
     topk_desde_ranks,
 )
-from utils import load_and_prepare_data
+from utils import (
+    ALIAS_ANIMALES,
+    ANIMAL_A_NUM_INT,
+    NUM_INT_A_ANIMAL,
+    load_and_prepare_data,
+)
 
 FEATURES = [
     'gap',
@@ -216,6 +221,183 @@ def construir_dataset_largo(datos, warmup=100, ventanas=VENTANAS):
 
 
 # ---------------------------------------------------------------------------
+# Predicción del próximo sorteo
+# ---------------------------------------------------------------------------
+
+def _normalizar_hora(valor):
+    """Acepta '10', '10:00' o '10:00:00' y devuelve 'HH:MM:SS'."""
+    partes = str(valor).strip().split(':')
+    if not 1 <= len(partes) <= 3:
+        raise ValueError(f"Hora inválida: {valor}")
+    enteros = [int(p) for p in partes] + [0] * (3 - len(partes))
+    h, m, s = enteros
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+def _horas_observadas(datos):
+    horas = []
+    for valor in datos['Hora'].dropna().astype(str):
+        try:
+            horas.append(_normalizar_hora(valor))
+        except (TypeError, ValueError):
+            continue
+    return sorted(set(horas))
+
+
+def _siguiente_slot(datos, hora=None):
+    """Timestamp y hora del próximo sorteo (o del indicado, si es posterior)."""
+    ts = pd.to_datetime(datos['Timestamp']).max()
+    horas = _horas_observadas(datos)
+    if not horas:
+        raise SystemExit("El histórico no tiene horas; no se puede inferir el próximo sorteo")
+    if hora is not None:
+        h = _normalizar_hora(hora)
+        objetivo = pd.Timestamp(f"{ts.date()} {h}")
+        if objetivo <= ts:
+            objetivo += pd.Timedelta(days=1)
+        return objetivo, h
+    actual = ts.strftime('%H:%M:%S')
+    siguientes = [h for h in horas if h > actual]
+    if siguientes:
+        return pd.Timestamp(f"{ts.date()} {siguientes[0]}"), siguientes[0]
+    manana = ts + pd.Timedelta(days=1)
+    return pd.Timestamp(f"{manana.date()} {horas[0]}"), horas[0]
+
+
+def _resolver_animal(valor):
+    """Animal ('CEBRA', 'zebra') o número (23) -> Num_Int."""
+    txt = str(valor).strip().upper()
+    txt = ALIAS_ANIMALES.get(txt, txt)
+    if txt in ANIMAL_A_NUM_INT:
+        return int(ANIMAL_A_NUM_INT[txt])
+    try:
+        num = int(txt)
+    except ValueError as exc:
+        raise SystemExit(f"Animal o número desconocido: {valor}") from exc
+    if num not in NUM_INT_A_ANIMAL:
+        raise SystemExit(f"Número fuera de rango: {valor}")
+    return num
+
+
+def _fila_ficticia(datos, ts, hora, num):
+    """Copia de `datos` + un sorteo ficticio al final (solo para calcular features).
+
+    El resultado ficticio solo se usa para actualizar el estado DESPUÉS de la fila,
+    así que no contamina las features del propio sorteo.
+    """
+    fila = {c: np.nan for c in datos.columns}
+    fila.update({
+        'Fecha': ts.strftime('%Y-%m-%d'),
+        'Hora': hora,
+        'Timestamp': ts,
+        'Animal': NUM_INT_A_ANIMAL.get(int(num), 'DELFIN'),
+        'Numero': int(num),
+        'Num_Int': int(num),
+    })
+    combinado = pd.concat([datos, pd.DataFrame([fila])], ignore_index=True)
+    combinado['Timestamp'] = pd.to_datetime(combinado['Timestamp'])
+    return combinado
+
+
+def predecir_siguiente(datos, modelo, hora=None, prev=None, top=5):
+    """Top-k del próximo sorteo.
+
+    - `hora`: hora objetivo ('10:00'); si se omite, se infiere el siguiente turno.
+    - `prev`: animal o número para simular que el sorteo anterior salió eso.
+    """
+    datos = datos.sort_values('Timestamp').reset_index(drop=True).copy()
+    if prev is not None:
+        num_prev = _resolver_animal(prev)
+        datos.loc[datos.index[-1], 'Num_Int'] = num_prev
+        datos.loc[datos.index[-1], 'Animal'] = NUM_INT_A_ANIMAL.get(
+            num_prev, datos.loc[datos.index[-1], 'Animal']
+        )
+    ts, h = _siguiente_slot(datos, hora)
+    ds = construir_dataset_largo(_fila_ficticia(datos, ts, h, 0), warmup=100)
+
+    total = len(ds['datos'])
+    ficticias = ds['draw_idx'] == (total - 1)
+    reales = ds['draw_idx'] < (total - 1)
+    if not ficticias.any():
+        raise SystemExit("No se pudo construir el sorteo ficticio (¿histórico demasiado corto?)")
+
+    modelo.fit(ds['X'][reales], ds['y'][reales])
+    proba = modelo.predict_proba(ds['X'][ficticias])[:, 1]
+    cand = ds['cand'][ficticias].astype(int)
+    tabla = pd.DataFrame({
+        'numero': cand,
+        'animal': [NUM_INT_A_ANIMAL.get(int(c), '?') for c in cand],
+        'score': proba,
+    }).sort_values('score', ascending=False).head(top).reset_index(drop=True)
+    tabla.index = tabla.index + 1
+
+    num_prev = int(datos['Num_Int'].iloc[-1])
+    contexto = {
+        'fecha': ts,
+        'hora': h,
+        'prev': num_prev,
+        'prev_animal': NUM_INT_A_ANIMAL.get(num_prev, '?'),
+    }
+    return tabla, contexto
+
+
+def predecir_resto_dia(datos, modelo, hora=None, prev=None, top=5):
+    """Escenario para cada sorteo que queda del día.
+
+    El primero usa el resultado real anterior. Los siguientes asumen que en el
+    sorteo previo salió el Top-1 del escenario anterior: son escenarios, no certezas.
+    """
+    datos = datos.sort_values('Timestamp').reset_index(drop=True).copy()
+    if prev is not None:
+        num_prev = _resolver_animal(prev)
+        datos.loc[datos.index[-1], 'Num_Int'] = num_prev
+        datos.loc[datos.index[-1], 'Animal'] = NUM_INT_A_ANIMAL.get(
+            num_prev, datos.loc[datos.index[-1], 'Animal']
+        )
+
+    ts0, h0 = _siguiente_slot(datos, hora)
+    horas = [h for h in _horas_observadas(datos) if h >= h0] or [h0]
+
+    ds_real = construir_dataset_largo(datos, warmup=100)
+    modelo.fit(ds_real['X'], ds_real['y'])
+
+    filas = []  # (timestamp, hora, resultado_asumido)
+    salida = []
+    for j, h in enumerate(horas, 1):
+        ts = pd.Timestamp(f"{ts0.date()} {h}")
+        datos_j = datos.copy()
+        for ts_f, h_f, num_f in filas:
+            datos_j = _fila_ficticia(datos_j, ts_f, h_f, num_f)
+        ds_j = construir_dataset_largo(_fila_ficticia(datos_j, ts, h, 0), warmup=100)
+
+        total = len(ds_j['datos'])
+        ficticias = ds_j['draw_idx'] == (total - 1)
+        proba = modelo.predict_proba(ds_j['X'][ficticias])[:, 1]
+        cand = ds_j['cand'][ficticias].astype(int)
+        tabla = pd.DataFrame({
+            'numero': cand,
+            'animal': [NUM_INT_A_ANIMAL.get(int(c), '?') for c in cand],
+            'score': proba,
+        }).sort_values('score', ascending=False).head(top).reset_index(drop=True)
+        tabla.index = tabla.index + 1
+
+        if j == 1:
+            num_prev = int(datos['Num_Int'].iloc[-1])
+        else:
+            num_prev = int(filas[-1][2])
+        salida.append({
+            'fecha': ts,
+            'hora': h,
+            'tabla': tabla,
+            'exacto': j == 1,
+            'prev': num_prev,
+            'prev_animal': NUM_INT_A_ANIMAL.get(num_prev, '?'),
+        })
+        filas.append((ts, h, int(tabla.loc[1, 'numero'])))
+    return salida
+
+
+# ---------------------------------------------------------------------------
 # Modelos y evaluación
 # ---------------------------------------------------------------------------
 
@@ -286,6 +468,44 @@ def _entrenar_fold(modelo_slug, X, y, draw_idx, train_mask, test_mask):
 # CLI
 # ---------------------------------------------------------------------------
 
+def _imprimir_tabla(tabla):
+    print(f"  {'#':>2}  {'Animal':<12} {'Núm':>4} {'Score':>8}")
+    for i, fila in tabla.iterrows():
+        print(f"  {i:>2}  {fila['animal']:<12} {fila['numero']:>4} {fila['score']*100:>7.2f}%")
+
+
+def _cli_prediccion(args, datos):
+    modelo = _modelo_binario()
+    if args.resto_dia:
+        salida = predecir_resto_dia(
+            datos, modelo, hora=args.hora, prev=args.prev, top=args.top
+        )
+        primera = salida[0]
+        print(f"\nPróximo sorteo: {primera['fecha']:%Y-%m-%d %H:%M} · "
+              f"anterior: {primera['prev_animal']} ({primera['prev']})")
+        print("Solo el primero usa el resultado real anterior. Los demás son escenarios "
+              "que asumen que salió el Top-1 del sorteo previo.\n")
+        for fila in salida:
+            etiqueta = ("exacto" if fila['exacto']
+                        else f"escenario (prev: {fila['prev_animal']})")
+            print(f"Sorteo {fila['hora']} · {etiqueta}")
+            _imprimir_tabla(fila['tabla'])
+            print()
+        return 0
+
+    tabla, ctx = predecir_siguiente(
+        datos, modelo, hora=args.hora, prev=args.prev, top=args.top
+    )
+    print(f"\nÚltimo resultado: {ctx['prev_animal']} ({ctx['prev']})")
+    print(f"Próximo sorteo: {ctx['fecha']:%Y-%m-%d %H:%M}")
+    if args.prev is not None:
+        print(f"(simulando que el sorteo anterior salió {ctx['prev_animal']})")
+    print()
+    _imprimir_tabla(tabla)
+    print(f"\nTop-{args.top} · suma de probabilidades: {tabla['score'].sum()*100:.1f}%")
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Etapa D: formato largo por candidato')
     parser.add_argument('--loteria', default='la_granjita')
@@ -297,6 +517,16 @@ def main(argv=None):
     parser.add_argument('--no-registro', action='store_true')
     parser.add_argument('--solo-dataset', action='store_true',
                         help='construir el dataset y salir (para inspección)')
+    parser.add_argument('--siguiente', action='store_true',
+                        help='predecir el Top-k del próximo sorteo')
+    parser.add_argument('--resto-dia', action='store_true',
+                        help='escenario para los sorteos que quedan del día')
+    parser.add_argument('--hora', default=None,
+                        help="hora objetivo, p. ej. '10:00' (implica --siguiente)")
+    parser.add_argument('--prev', default=None,
+                        help='animal o número para simular el sorteo anterior')
+    parser.add_argument('--top', type=int, default=5,
+                        help='cuántos animales mostrar (default 5)')
     args = parser.parse_args(argv)
 
     modelos = [m.strip() for m in args.modelos.split(',') if m.strip()]
@@ -306,6 +536,9 @@ def main(argv=None):
     datos = load_and_prepare_data(config['excel_file'], analizador)
     datos = datos.sort_values('Timestamp').reset_index(drop=True) \
         if 'Timestamp' in datos.columns else datos.sort_values('Fecha').reset_index(drop=True)
+
+    if args.siguiente or args.resto_dia or args.hora or args.prev:
+        return _cli_prediccion(args, datos)
 
     repeticion = diagnostico_repeticion(datos)
     print("Anti-repetición vs iid (1.0 = iid; <1 = evita repetir): "

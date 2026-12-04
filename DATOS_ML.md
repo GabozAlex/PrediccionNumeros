@@ -140,6 +140,31 @@ exactamente el vector a predecir.
   día siguiente.
 - El modelo devuelve una probabilidad por animal; la UI muestra el Top-k y el Score en %.
 
+### Predicción del ranking para el próximo sorteo
+
+El modelo de ranking (Etapa D) no reutiliza `construir_features_siguiente`: necesita las features
+por candidato. `ml_ranking.py` expone:
+
+- `predecir_siguiente(datos, modelo, hora=..., prev=..., top=5)`: añade un sorteo ficticio, construye
+  el dataset largo y devuelve el Top-k de **ese** sorteo (fecha + hora + resultado anterior).
+- `predecir_resto_dia(...)`: encadena los turnos que quedan; el primero es exacto y los siguientes
+  son escenarios que asumen que salió el Top-1 del turno previo.
+
+La fila ficticia solo actualiza el estado **después** de calcular sus propias features, así que no
+se contamina (test `test_la_fila_ficticia_no_contamina_sus_propias_features`). `--prev ANIMAL`
+sustituye el último resultado real por el indicado para responder “si a las 9 salió X…”.
+
+```bash
+python3 ml_ranking.py --siguiente --top 5
+python3 ml_ranking.py --hora 10:00 --prev CEBRA --top 5
+python3 ml_ranking.py --resto-dia --top 5
+```
+
+Cada turno tiene su propia lista: el Top-5 de las 10:00 no es el de las 11:00. En los 2.028 sorteos
+de test, dos turnos consecutivos comparten de media 2 de 5 animales (41,5 %), y el primero y el
+último del día comparten 12,7 %. No es una regla determinista “si sale X, sale Y”, sino un ranking
+probabilístico condicionado a la hora y al sorteo anterior.
+
 ## 7. Dónde se guardan los modelos
 
 ```
