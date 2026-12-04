@@ -3,8 +3,8 @@
 Documento de referencia sobre los datos de entrada, las features y el reparto temporal.
 Todos los números están medidos sobre los Excel actuales del repositorio.
 
-> **Actualizado 2026-12-01** tras la limpieza de la Etapa B: el conjunto pasó de 29 a
-> **11 features** porque el resto no aportaba (ver ablación en la sección 4).
+> **Actualizado 2026-12-03** tras la limpieza de la Etapa B (29 → **11 features**) y la puesta
+> al día de los Excel con `actualizar_datos.py`.
 
 ## 1. Origen de los datos
 
@@ -12,14 +12,17 @@ Un archivo Excel por lotería en `data/`, con columnas `Fecha`, `Hora`, `Animal`
 
 | Lotería (slug) | Archivo | Filas | Clases | Rango | Sorteos/día |
 |---|---|---:|---:|---|---:|
-| `lotto_activo` | `data/LottoActivoINT.xlsx` | 12.094 | 38 | 2024-01-02 → 2026-11-29 | 12 |
-| `la_granjita` | `data/LaGranjita.xlsx` | 12.442 | 38 | 2024-01-02 → 2026-12-02 | 12 |
+| `lotto_activo` | `data/LottoActivoINT.xlsx` | 12.162 | 38 | 2024-01-02 → 2026-12-03 | 12 |
+| `la_granjita` | `data/LaGranjita.xlsx` | 12.454 | 38 | 2024-01-02 → 2026-12-03 | 12 |
 | `selva_plus` | `data/SelvaPlus.xlsx` | 11.482 | 38 | 2024-01-02 → 2026-08-30 | 12 |
-| `lotto_rd_int` | `data/LottoActivoRDInt.xlsx` | 17.804 | 38 | 2022-02-21 → 2026-06-10 | 12 |
-| `lotto_activo_rd` | `data/LottoActivoRD.xlsx` | 10.678 | 38 | 2024-01-02 → 2026-06-10 | 12 |
+| `lotto_rd_int` | `data/LottoActivoRDInt.xlsx` | 19.868 | 38 | 2022-02-21 → 2026-12-03 | 12 |
+| `lotto_activo_rd` | `data/LottoActivoRD.xlsx` | 12.790 | 38 | 2024-01-02 → 2026-12-03 | 12 |
 | `lotto_activo_unificado` | `data/LottoActivoUnificado.xlsx` | 37.397 | 38 | 2022-02-21 → 2026-06-10 | 34 |
+| `selva_plus_100` | `data/SelvaPlus100.xlsx` | 1.099 | 100* | 2026-09-07 → 2026-12-03 | 13 |
 
-Las filas son **sorteos**, no días. La Granjita tiene 12 sorteos diarios.
+\* Selva Plus cambió de formato en 2026-09: 100 animales y 13 turnos (08:15–20:15). Esos datos
+**no se mezclan** con el histórico de 38 animales porque el modelo y el pago no son comparables;
+`actualizar_datos.py` los archiva aparte y `selva_plus` sigue apuntando a `data/SelvaPlus.xlsx`.
 
 ## 2. Transformación (`load_and_prepare_data`)
 
@@ -35,8 +38,8 @@ Las filas son **sorteos**, no días. La Granjita tiene 12 sorteos diarios.
 
 ### Ejemplo medido: La Granjita
 
-- Registros crudos: **12.442**
-- Registros útiles para ML: **12.418** (se pierden los primeros 24 por `Lag_24_Num`)
+- Registros crudos: **12.454**
+- Registros útiles para ML: **12.430** (se pierden los primeros 24 por `Lag_24_Num`)
 - Clases presentes: **38 de 38**, incluida la **23 (CEBRA/ZEBRA)**.
 - Nulos en la matriz de features: **0**.
 - Matriz `X`: 12.418 × **11** · ~1,2 MB en memoria.

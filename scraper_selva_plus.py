@@ -18,6 +18,19 @@ HEADERS = {
 
 logger = setup_logging('selva_plus_scraper')
 
+
+def _hora_24(time_text):
+    """'08:15 AM' -> '08:00:00'. El sitio pasó a publicar los turnos a las :15;
+    se normalizan al slot :00 para no romper la serie histórica de 12 turnos."""
+    txt = str(time_text).strip().upper()
+    for fmt in ("%I:%M %p", "%I:%M%p"):
+        try:
+            return datetime.datetime.strptime(txt, fmt).strftime("%H:00:00")
+        except ValueError:
+            continue
+    return HORA_MAP_12_TO_24.get(txt)
+
+
 def scrape_date(date_str, session=None, timeout=30):
     records = []
     try:
@@ -58,7 +71,7 @@ def scrape_date(date_str, session=None, timeout=30):
             continue
 
         # Use shared mapping from utils
-        hour_24 = HORA_MAP_12_TO_24.get(time_text)
+        hour_24 = _hora_24(time_text)
         if not hour_24:
             logger.warning(f"Unknown time format '{time_text}' on {date_str}")
             continue

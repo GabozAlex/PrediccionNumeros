@@ -171,34 +171,52 @@ modelo ordena mejor, pero a 30× sigue sin ser rentable.
 
 ### Cobertura Top-10 / Top-15 por hora y por lotería
 
-`analisis_cobertura_horas.py` evalúa 60 días completos en bloques walk-forward de 15 días
-(720 sorteos por lotería), con pago 30× y 1 unidad por animal de la cobertura:
+`analisis_cobertura_horas.py` evalúa 120 días completos en bloques walk-forward de 15 días
+(1.440 sorteos por lotería), con pago 30× y 1 unidad por animal de la cobertura:
 
 ```bash
-python3 analisis_cobertura_horas.py --dias 60 --bloque 15
+python3 actualizar_datos.py          # pone al día los Excel (ver abajo)
+python3 analisis_cobertura_horas.py --dias 120 --bloque 15
 # Excel: resultados/analisis_horas_top10_top15.xlsx
 ```
 
 | Lotería | Ventana | Top-5 | Top-10 | Top-15 | Top-25 | ROI Top-10 | ROI Top-15 |
 |---|---|---:|---:|---:|---:|---:|---:|
-| La Granjita | 2026-10-04 → 12-02 | 15,69 % | 28,75 % | 43,89 % | 71,39 % | −13,75 % | −12,22 % |
-| Lotto Activo | 2026-09-30 → 11-28 | 19,44 % | 35,28 % | 50,28 % | 76,25 % | **+5,83 %** | +0,56 % |
-| Selva Plus | 2026-07-02 → 08-30 | 17,08 % | 34,86 % | 51,53 % | 77,08 % | **+4,58 %** | **+3,06 %** |
+| La Granjita | 2026-08-06 → 12-03 | 16,81 % | 31,25 % | 47,78 % | 75,00 % | −6,25 % | −4,44 % |
+| Lotto Activo | 2026-08-06 → 12-03 | 17,92 % | 33,40 % | 49,44 % | 76,67 % | +0,21 % | −1,11 % |
+| Lotto Activo RD | 2026-08-06 → 12-03 | 13,40 % | 26,25 % | 38,82 % | 65,00 % | −21,25 % | −22,36 % |
+| Lotto Activo Rd Int | 2026-08-06 → 12-03 | 17,08 % | 32,85 % | 48,68 % | 78,89 % | −1,46 % | −2,64 % |
+| Selva Plus* | 2026-04-29 → 08-30 | 17,29 % | 34,24 % | 48,54 % | 75,69 % | +2,71 % | −2,92 % |
 
-Horas con ROI positivo **en Top-10 y Top-15 a la vez** (exploratorio):
+\* Selva Plus cambió a 100 animales y 13 turnos desde 2026-09. `data/SelvaPlus.xlsx` conserva el
+histórico de 38 animales (hasta 2026-08-30); los datos nuevos se archivan aparte en
+`data/SelvaPlus100.xlsx` y no son comparables con este modelo.
 
-- **Selva Plus:** 10:00 (Top-10 50 %, +50 %), 14:00 (43,3 %, +30 %), 16:00 (38,3 %, +15 %),
-  08:00 (36,7 %, +10 %).
-- **Lotto Activo:** 14:00 (36,7 %, +10 %; Top-15 60 %, +20 %), 16:00 (36,7 %, +10 %),
-  17:00 (38,3 %, +15 %), 15:00 (38,3 %, +15 %), 18:00 (38,3 %, +15 %).
-- **La Granjita:** solo 09:00 (Top-10 40 %, +20 %; Top-15 53,3 %, +6,7 %), pero el global del
-  período es negativo.
+**Lectura:** al ampliar de 60 a 120 días, las rentabilidades positivas de Lotto Activo y Selva Plus
+se diluyeron hasta quedar en tablas (ROI entre −3 % y +3 %). Los IC 95 % de todos los ROI globales
+incluyen cero; el único caso con IC completamente negativo es Lotto Activo RD. No hay evidencia de
+una cobertura rentable a 30×: lo que había era ruido de muestra corta.
 
-**Cautela estadística:** cada hora tiene solo 60 sorteos (±10–13 puntos de IC). El ROI global de
-Lotto Activo [+0,56 %] tiene IC 95 % ≈ [−4,4 %, +16,5 %] y el de Selva Plus ≈ [−5,6 %, +15,2 %]:
-los dos incluyen cero. Solo Selva Plus 10:00 con Top-10 tiene el límite inferior del IC (37,7 %)
-por encima del break-even (33,3 %), y al comparar 72 horas/modelo puede ser azar. Son **pistas
-para probar con stake pequeño**, no una confirmación.
+Horas con ROI positivo en Top-10 y Top-15 a la vez (con 120 sorteos cada una, solo orientativo):
+
+- **Lotto Activo Rd Int:** 18:30 (Top-10 42,5 %, +27,5 %; Top-15 55,0 %, +10 %), 13:30, 12:30, 16:30.
+- **Lotto Activo:** 19:00 (39,2 %, +17,5 %; Top-15 55,8 %, +11,7 %), 18:00.
+- **Selva Plus:** 19:00 (35,8 %, +7,5 %; Top-15 55,8 %, +11,7 %), 18:00.
+- **La Granjita:** 16:00 (35,8 %, +7,5 %; Top-15 55,0 %, +10 %) y 09:00.
+
+Solo **Lotto Activo Rd Int 18:30 / Top-10** tiene el límite inferior del IC (34,0 %) por encima del
+break-even (33,3 %), y es 1 de 120 comparaciones: consistente con azar por comparaciones múltiples.
+Son **pistas para probar con stake pequeño**, no una confirmación.
+
+### Actualizar datos
+
+`actualizar_datos.py` rellena las fechas faltantes de La Granjita, Lotto Activo, Lotto Activo RD y
+Lotto Activo Rd Int. Para Selva Plus archiva el formato nuevo (100 animales) en
+`data/SelvaPlus100.xlsx` sin mezclarlo con el histórico de 38 animales:
+
+```bash
+python3 actualizar_datos.py --desde 2026-06-11 --delay 0.8
+```
 
 ### Entrenar
 

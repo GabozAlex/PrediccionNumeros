@@ -18,7 +18,7 @@ Genera `resultados/analisis_horas_top10_top15.xlsx` con:
 
 Uso:
     python3 analisis_cobertura_horas.py
-    python3 analisis_cobertura_horas.py --dias 60 --bloque 15
+    python3 analisis_cobertura_horas.py --dias 120 --bloque 15
 """
 
 import argparse
@@ -37,6 +37,8 @@ DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 
 LOTERIAS = [
     ('la_granjita', 'La Granjita'),
     ('lotto_activo', 'Lotto Activo'),
+    ('lotto_activo_rd', 'Lotto Activo RD'),
+    ('lotto_rd_int', 'Lotto Activo Rd Int'),
     ('selva_plus', 'Selva Plus'),
 ]
 
@@ -282,8 +284,8 @@ def _hoja_excel(writer, df, hoja, anchos=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--dias', type=int, default=60,
-                        help='días completos a evaluar (default 60)')
+    parser.add_argument('--dias', type=int, default=120,
+                        help='días completos a evaluar (default 120)')
     parser.add_argument('--bloque', type=int, default=15,
                         help='días por bloque de walk-forward (default 15)')
     parser.add_argument('--salida', default='resultados/analisis_horas_top10_top15.xlsx')
@@ -317,8 +319,11 @@ def main(argv=None):
             'Top-5/10/15/25 animales con mayor score del modelo de ranking (LightGBM binary).',
             f'{PAGO:.0f}× bruto: si acierta se cobran {PAGO:.0f} unidades por 1 apostada (incluye la apuesta).',
             'Apostando 1 unidad a cada animal de la cobertura: acierto = +PAGO−k; fallo = −k.',
-            'IC 95 % de Wilson sobre la tasa de acierto. Con 60 sorteos por hora el margen es de ±10–13 puntos, así que las "mejores horas" son exploratorias.',
-            'La lotería es aleatoria. Se comparan muchas horas a la vez: algún resultado positivo puede ser azar (comparaciones múltiples). No es una garantía.',
+            'IC 95 % de Wilson sobre la tasa de acierto. Con unos '
+            f'{args.dias} sorteos por hora el margen ronda ±'
+            f'{196 * np.sqrt(0.25 / max(args.dias, 1)):.1f} puntos, '
+            'así que las "mejores horas" siguen siendo exploratorias.',
+            'La lotería es aleatoria. Se comparan muchas horas a la vez: algún resultado positivo puede ser azar (comparaciones múltiples). No es una garantía. Selva Plus cambió a 100 animales en 2026-09: esta hoja usa el histórico de 38 animales (hasta 2026-08-30).',
         ],
     })
 

@@ -338,23 +338,29 @@ El scraper publica **`ZEBRA`**, pero el diccionario interno usa **`CEBRA`** (nú
 **Decisión:** se conserva `ml_ranking.py` y `ml_prospectivo.py`. La señal es real y persiste,
 pero la rentabilidad depende del pago. Falta exponerlo en la UI y confirmar el multiplicador real.
 
-### D.7 Cobertura Top-10/15 por hora en tres loterías (exploratorio)
+### D.7 Cobertura Top-10/15 por hora en cinco loterías (exploratorio)
 
-`analisis_cobertura_horas.py` repite el análisis prospectivo en La Granjita, Lotto Activo y
-Selva Plus: 60 días completos en 4 bloques walk-forward de 15 días (720 sorteos por lotería),
-pago 30× y 1 unidad por animal de la cobertura.
+`analisis_cobertura_horas.py` repite el análisis prospectivo en La Granjita, Lotto Activo,
+Lotto Activo RD, Lotto Activo Rd Int y Selva Plus: 120 días completos en 8 bloques walk-forward de
+15 días (1.440 sorteos por lotería), pago 30× y 1 unidad por animal de la cobertura.
 
 | Lotería | Top-5 | Top-10 | Top-15 | Top-25 | ROI Top-10 | ROI Top-15 |
 |---|---:|---:|---:|---:|---:|---:|
-| La Granjita | 15,69 % | 28,75 % | 43,89 % | 71,39 % | −13,75 % | −12,22 % |
-| Lotto Activo | 19,44 % | 35,28 % | 50,28 % | 76,25 % | **+5,83 %** | +0,56 % |
-| Selva Plus | 17,08 % | 34,86 % | 51,53 % | 77,08 % | **+4,58 %** | **+3,06 %** |
+| La Granjita | 16,81 % | 31,25 % | 47,78 % | 75,00 % | −6,25 % | −4,44 % |
+| Lotto Activo | 17,92 % | 33,40 % | 49,44 % | 76,67 % | +0,21 % | −1,11 % |
+| Lotto Activo RD | 13,40 % | 26,25 % | 38,82 % | 65,00 % | −21,25 % | −22,36 % |
+| Lotto Activo Rd Int | 17,08 % | 32,85 % | 48,68 % | 78,89 % | −1,46 % | −2,64 % |
+| Selva Plus* | 17,29 % | 34,24 % | 48,54 % | 75,69 % | +2,71 % | −2,92 % |
 
-Horas con ROI positivo en Top-10 y Top-15: Selva Plus 08:00, 10:00, 14:00 y 16:00; Lotto Activo
-14:00, 15:00, 16:00, 17:00 y 18:00; La Granjita solo 09:00 (global negativo). **No es una
-confirmación:** con 60 sorteos por hora el IC es de ±10–13 puntos y los ROI globales incluyen cero.
-Solo Selva Plus 10:00/Top-10 supera el break-even en el límite inferior del IC, y es 1 de 72
-comparaciones. Sirve para probar con stake pequeño y para pedir más días antes de concluir.
+\* Selva Plus pasó a 100 animales/13 turnos en 2026-09; la hoja usa el histórico de 38 animales
+(hasta 2026-08-30). Los datos nuevos se archivan en `data/SelvaPlus100.xlsx`.
+
+**Conclusión:** al ampliar de 60 a 120 días, los ROI positivos de Lotto Activo y Selva Plus se
+diluyeron hasta ≈0 %. Todos los IC 95 % globales incluyen cero salvo Lotto Activo RD, que es
+claramente negativo. No hay cobertura rentable demostrada a 30×. Horas con ROI positivo en ambos
+Top: Rd Int 18:30 (Top-10 42,5 %, +27,5 %), Lotto Activo 19:00, Selva Plus 19:00, Granjita 16:00.
+Solo Rd Int 18:30/Top-10 supera el break-even en el límite inferior del IC, y es 1 de 120
+comparaciones: probable azar. Sirve para probar con stake pequeño, no como confirmación.
 
 ---
 
@@ -431,7 +437,7 @@ Aun así, el Top-5 (16,42 %) sigue por debajo del break-even a 30× (16,67 %).
 | 2026-12-02 | D.6 | Bug ZEBRA/CEBRA borraba la clase 23 en silencio | 286+52 sorteos recuperados; azar 65,79 % |
 | 2026-12-02 | D.6 | 2.028 sorteos reales agregados; 7 modelos reentrenados con 38 clases | 12.442 filas; suite 50/50 |
 | 2026-12-03 | E.6 | Predicción del próximo sorteo (`--siguiente`, `--hora`, `--prev`, `--resto-dia`) | 6 tests nuevos; suite 56/56 |
-| 2026-12-03 | D.7 | Cobertura Top-10/15 por hora en 3 loterías (60 días walk-forward) | Lotto Activo +5,8 %; Selva +4,6 %; Granjita −13,8 % (exploratorio) |
+| 2026-12-03 | D.7 | Cobertura Top-10/15 por hora en 5 loterías (120 días walk-forward) | Los ROI positivos de 60 días se diluyen a ≈0 %; solo Rd Int 18:30 asoma (1/120 comparaciones) |
 
 ---
 
