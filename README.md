@@ -208,6 +208,30 @@ Solo **Lotto Activo Rd Int 18:30 / Top-10** tiene el límite inferior del IC (34
 break-even (33,3 %), y es 1 de 120 comparaciones: consistente con azar por comparaciones múltiples.
 Son **pistas para probar con stake pequeño**, no una confirmación.
 
+### Verificar un día concreto
+
+`verificar_dia.py` entrena con todo el histórico **anterior** al día y evalúa las predicciones
+sorteo a sorteo, sin fuga de datos:
+
+```bash
+python3 verificar_dia.py --fecha 2026-12-04
+# Excel: resultados/verificacion_2026-12-04.xlsx
+```
+
+Resultado del **2026-12-04** (48 sorteos entre 4 loterías de 38 animales):
+
+| Cobertura | Aciertos | Tasa | ROI 30× |
+|---|---:|---:|---:|
+| Top-1 | 2/48 | 4,17 % | +25,0 % |
+| Top-5 | 12/48 | 25,00 % | +50,0 % |
+| Top-10 | 18/48 | 37,50 % | +12,5 % |
+| Top-15 | 25/48 | 52,08 % | +4,2 % |
+| Top-25 | 35/48 | 72,92 % | −12,5 % |
+
+Fue un buen día, sobre todo en Lotto Activo RD (Top-10 6/12, +50 %) y Lotto Activo (Top-15 7/12,
++16,7 %). **Un solo día no confirma nada:** el global de 120 días sigue en 47,8–49,4 % para Top-15.
+Sirve como control prospectivo, no como prueba de rentabilidad.
+
 ### Actualizar datos
 
 `actualizar_datos.py` rellena las fechas faltantes de La Granjita, Lotto Activo, Lotto Activo RD y
