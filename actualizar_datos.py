@@ -59,6 +59,12 @@ def _faltantes(path, desde, hasta):
         if s not in existentes or s in incompletos:
             faltan.append(s)
         d += datetime.timedelta(days=1)
+    # El día en curso se vuelve a descargar siempre. La moda de los últimos 60
+    # días puede ser menor que los 12 turnos reales (días a medias), y entonces
+    # el último sorteo del día se queda fuera hasta el día siguiente.
+    hoy = datetime.date.today().strftime('%Y-%m-%d')
+    if hasta >= datetime.date.today() and hoy not in faltan:
+        faltan.append(hoy)
     return faltan
 
 
