@@ -55,6 +55,13 @@ ALIAS_ANIMALES = {"ZEBRA": "CEBRA"}
 
 NUM_INT_A_ANIMAL = {v: k for k, v in ANIMAL_A_NUM_INT.items()}
 
+# Número oficial del sorteo (el que se marca en el ticket). El interno solo
+# difiere en dos animales: Ballena es 00 (interno 37) y Delfín es 37 (interno 0).
+ANIMAL_A_NUM_OFICIAL = dict(ANIMAL_A_NUM_INT)
+ANIMAL_A_NUM_OFICIAL["BALLENA"] = 0
+ANIMAL_A_NUM_OFICIAL["DELFIN"] = 37
+NUM_OFICIAL_A_ANIMAL = {v: k for k, v in ANIMAL_A_NUM_OFICIAL.items()}
+
 GRUPOS_ANIMALES = {
     "MAMIFERO": {"TORO","LEON","TIGRE","GATO","CABALLO","MONO","ZORRO","OSO","BURRO","CHIVO","COCHINO","CAMELLO","CEBRA","VACA","PERRO","ELEFANTE","VENADO","JIRAFA","RATON","CARNERO","LAPA","ARDILLA"},
     "AVE":      {"PERICO","AGUILA","PALOMA","PAVO","GALLO","GALLINA","ZAMURO"},

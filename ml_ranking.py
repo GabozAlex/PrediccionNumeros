@@ -37,6 +37,7 @@ from ml_eval import (
 from utils import (
     ALIAS_ANIMALES,
     ANIMAL_A_NUM_INT,
+    ANIMAL_A_NUM_OFICIAL,
     NUM_INT_A_ANIMAL,
     load_and_prepare_data,
 )
@@ -330,6 +331,7 @@ def predecir_siguiente(datos, modelo, hora=None, prev=None, top=5):
         'score': proba,
     }).sort_values('score', ascending=False).head(top).reset_index(drop=True)
     tabla.index = tabla.index + 1
+    tabla['num_oficial'] = tabla['animal'].map(ANIMAL_A_NUM_OFICIAL)
 
     num_prev = int(datos['Num_Int'].iloc[-1])
     contexto = {
@@ -380,6 +382,7 @@ def predecir_resto_dia(datos, modelo, hora=None, prev=None, top=5):
             'score': proba,
         }).sort_values('score', ascending=False).head(top).reset_index(drop=True)
         tabla.index = tabla.index + 1
+        tabla['num_oficial'] = tabla['animal'].map(ANIMAL_A_NUM_OFICIAL)
 
         if j == 1:
             num_prev = int(datos['Num_Int'].iloc[-1])
@@ -471,7 +474,7 @@ def _entrenar_fold(modelo_slug, X, y, draw_idx, train_mask, test_mask):
 def _imprimir_tabla(tabla):
     print(f"  {'#':>2}  {'Animal':<12} {'Núm':>4} {'Score':>8}")
     for i, fila in tabla.iterrows():
-        print(f"  {i:>2}  {fila['animal']:<12} {fila['numero']:>4} {fila['score']*100:>7.2f}%")
+        print(f"  {i:>2}  {fila['animal']:<12} {int(fila['num_oficial']):02d} {fila['score']*100:>7.2f}%")
 
 
 def _cli_prediccion(args, datos):
@@ -482,7 +485,8 @@ def _cli_prediccion(args, datos):
         )
         primera = salida[0]
         print(f"\nPróximo sorteo: {primera['fecha']:%Y-%m-%d %H:%M} · "
-              f"anterior: {primera['prev_animal']} ({primera['prev']})")
+              f"anterior: {primera['prev_animal']} "
+              f"({ANIMAL_A_NUM_OFICIAL.get(primera['prev_animal'], primera['prev'])})")
         print("Solo el primero usa el resultado real anterior. Los demás son escenarios "
               "que asumen que salió el Top-1 del sorteo previo.\n")
         for fila in salida:
@@ -496,7 +500,8 @@ def _cli_prediccion(args, datos):
     tabla, ctx = predecir_siguiente(
         datos, modelo, hora=args.hora, prev=args.prev, top=args.top
     )
-    print(f"\nÚltimo resultado: {ctx['prev_animal']} ({ctx['prev']})")
+    print(f"\nÚltimo resultado: {ctx['prev_animal']} "
+          f"({ANIMAL_A_NUM_OFICIAL.get(ctx['prev_animal'], ctx['prev'])})")
     print(f"Próximo sorteo: {ctx['fecha']:%Y-%m-%d %H:%M}")
     if args.prev is not None:
         print(f"(simulando que el sorteo anterior salió {ctx['prev_animal']})")

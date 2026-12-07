@@ -18,7 +18,7 @@ import pandas as pd
 from actualizar_datos import LOTERIAS_38, actualizar
 from ml_eval import cargar_loteria
 from ml_ranking import _modelo_binario, predecir_siguiente
-from utils import load_and_prepare_data
+from utils import ANIMAL_A_NUM_OFICIAL, load_and_prepare_data
 
 NOMBRES = {
     'la_granjita': 'La Granjita',
@@ -62,14 +62,15 @@ def main(argv=None):
 
     ultimo = datos.loc[datos['Timestamp'].idxmax()]
     print(f"\nÚltimo resultado: {ultimo['Animal']} "
-          f"({int(ultimo['Num_Int'])}) · {ultimo['Timestamp']:%Y-%m-%d %H:%M}")
+          f"({ANIMAL_A_NUM_OFICIAL.get(ultimo['Animal'], int(ultimo['Num_Int']))}) · "
+          f"{ultimo['Timestamp']:%Y-%m-%d %H:%M}")
     print(f"Sorteo objetivo: {ctx['fecha']:%Y-%m-%d %H:%M} "
           f"(anterior: {ctx['prev_animal']})")
     if ctx['fecha'] < pd.Timestamp.now():
         print('AVISO: esa hora ya pasó. Se muestra el mismo turno de mañana.')
     print()
     for i, fila in tabla.iterrows():
-        print(f"  {i:>2}. {fila['animal']:<12} {int(fila['numero']):>3}   "
+        print(f"  {i:>2}. {fila['animal']:<12} {int(fila['num_oficial']):02d}   "
               f"{fila['score'] * 100:5.2f}%")
     print(f"\nTop-{args.top} · suma de probabilidades: "
           f"{tabla['score'].sum() * 100:.1f}%")
