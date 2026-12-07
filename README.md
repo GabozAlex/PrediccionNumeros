@@ -214,22 +214,22 @@ Son **pistas para probar con stake pequeño**, no una confirmación.
 sorteo a sorteo, sin fuga de datos:
 
 ```bash
-python3 verificar_dia.py --fecha 2026-12-04
-# Excel: resultados/verificacion_2026-12-04.xlsx
+python3 verificar_dia.py --fecha 2026-12-06
+# Excel: resultados/verificacion_2026-12-06.xlsx
 ```
 
-Resultado del **2026-12-04** (48 sorteos entre 4 loterías de 38 animales):
+Registro de los últimos días (48 sorteos por día entre 4 loterías de 38 animales):
 
-| Cobertura | Aciertos | Tasa | ROI 30× |
-|---|---:|---:|---:|
-| Top-1 | 2/48 | 4,17 % | +25,0 % |
-| Top-5 | 12/48 | 25,00 % | +50,0 % |
-| Top-10 | 18/48 | 37,50 % | +12,5 % |
-| Top-15 | 25/48 | 52,08 % | +4,2 % |
-| Top-25 | 35/48 | 72,92 % | −12,5 % |
+| Fecha | Top-10 | ROI 10 | Top-15 | ROI 15 |
+|---|---:|---:|---:|---:|
+| 2026-12-04 | 18/48 · 37,50 % | +12,5 % | 25/48 · 52,08 % | +4,2 % |
+| 2026-12-05 | 19/48 · 39,58 % | +18,8 % | 27/48 · 56,25 % | +12,5 % |
+| 2026-12-06 | 17/48 · 35,42 % | +6,3 % | 23/48 · 47,92 % | −6,3 % |
+| **Acumulado** | **54/144 · 37,50 %** | **+12,5 %** | **75/144 · 52,08 %** | **+4,2 %** |
 
-Fue un buen día, sobre todo en Lotto Activo RD (Top-10 6/12, +50 %) y Lotto Activo (Top-15 7/12,
-+16,7 %). **Un solo día no confirma nada:** el global de 120 días sigue en 47,8–49,4 % para Top-15.
+En los tres días, Top-5: 31/144 (21,53 %, +29,2 %); Top-1: 4/144 (2,78 %, −16,7 %);
+Top-25: 109/144 (75,69 %, −9,2 %). Es una racha favorable y el acumulado de Top-15 supera el 50 %,
+pero **144 sorteos siguen siendo pocos**: el global de 120 días está en 47,8–49,4 % para Top-15.
 Sirve como control prospectivo, no como prueba de rentabilidad.
 
 ### Actualizar datos
