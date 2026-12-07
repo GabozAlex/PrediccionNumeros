@@ -10,6 +10,7 @@ lotto.db
 logs/
 modelos/
 results/
+resultados/detalle_historico_*.csv
 __pycache__/
 *.pyc
 

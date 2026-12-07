@@ -208,6 +208,55 @@ Solo **Lotto Activo Rd Int 18:30 / Top-10** tiene el límite inferior del IC (34
 break-even (33,3 %), y es 1 de 120 comparaciones: consistente con azar por comparaciones múltiples.
 Son **pistas para probar con stake pequeño**, no una confirmación.
 
+> **Corrección (2026-12-06):** al repetir el análisis con los 12.000 sorteos de cada lotería, estas
+> horas **no se sostienen**. Lotto Activo 18:00–19:00 en Top-10/15 queda en ROI negativo. Lo que sí
+> sobrevive es **Top-5** en franjas concretas; ver la sección siguiente.
+
+### Evaluación histórica completa (24.000 sorteos)
+
+`evaluar_historico.py` repite el walk-forward sobre **todo** el histórico disponible de las dos
+loterías que se pueden jugar, en bloques de 30 días y con pago 30×:
+
+```bash
+python3 evaluar_historico.py --dias 3000 --bloque 30
+# Excel: resultados/evaluacion_historica_granjita_lottoactivo.xlsx
+```
+
+| Lotería | Sorteos | Top-1 | ROI 1 | Top-5 | ROI 5 | Top-10 | ROI 10 | Top-15 | ROI 15 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| La Granjita | 12.130 | 3,40 % | +2,1 % | 16,70 % | 0,0 % | 32,30 % | −3,2 % | 47,40 % | −5,3 % |
+| Lotto Activo | 11.868 | 3,50 % | +4,1 % | 16,80 % | +0,8 % | 32,20 % | −3,5 % | 47,20 % | −5,7 % |
+
+**Lectura:** con 24.000 sorteos, **Top-10 y Top-15 pierden**; el modelo solo está en tablas en
+**Top-5** (break-even 16,67 %) y **Top-1** (3,33 %). Cuanto más grande la cobertura, más caro sale
+cubrir el mismo acierto.
+
+Dónde aparece una ventaja que aguanta el histórico completo (Top-5, 1 unidad por animal):
+
+| Lotería | Franja | Apuestas | Top-5 | ROI 30× | IC 95 % |
+|---|---|---:|---:|---:|---|
+| Lotto Activo | 17:00 y 19:00, todos los días | 2.027 | 19,3 % | +15,7 % | 17,6–21,1 % |
+| Lotto Activo | 17:00 y 19:00, lun/mar/sáb | 874 | 20,8 % | +24,9 % | 18,3–23,6 % |
+| Lotto Activo | lunes (todas las horas) | 1.709 | 18,5 % | +10,9 % | 16,7–20,4 % |
+| Lotto Activo | 17:00 | 1.014 | 19,3 % | +16,0 % | 17,0–21,8 % |
+| Lotto Activo | 19:00 | 1.013 | 19,2 % | +15,5 % | 16,9–21,7 % |
+| La Granjita | sábado (todas las horas) | 1.752 | 18,8 % | +12,7 % | 17,0–20,7 % |
+| La Granjita | sábado, Top-1 | 1.752 | 4,22 % | +26,7 % | 3,4–5,3 % |
+
+Por año, Lotto Activo 17:00+19:00 Top-5 da 16,6 % (2024), 20,4 % (2025) y 20,8 % (2026); Lotto
+Activo lun+mar+sáb en esas horas, 16,1 / 22,7 / 23,6 %. **El 2024 fue el año flojo** (el modelo
+entrenaba con poco histórico), y desde 2025 el patrón se repite.
+
+**Miércoles y jueves no aparecen.** Son los dos peores días en las dos loterías para todas las
+coberturas: La Granjita miércoles Top-10 −4,3 % y Top-15 −4,1 %; Lotto Activo jueves Top-10 −13,6 %
+y Top-15 −13,5 %. Las celdas sueltas positivas de esos días (n≈145) tienen el IC inferior por debajo
+del break-even, así que no se pueden distinguir del azar.
+
+**Cautela:** estas franjas se eligieron mirando los datos (comparaciones múltiples). El ROI esperado
+hacia adelante es más bajo que el observado; usa el IC inferior como suelo razonable. Con 300
+apuestas/año y un acierto real del 19 %, la probabilidad de cerrar el año en pérdidas es ≈16 %, y
+en una prueba de 3 meses (≈75 apuestas) ≈31 %. Stake plano y registro obligatorio.
+
 ### Verificar un día concreto
 
 `verificar_dia.py` entrena con todo el histórico **anterior** al día y evalúa las predicciones
