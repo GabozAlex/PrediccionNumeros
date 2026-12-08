@@ -18,6 +18,15 @@ HEADERS = {
 
 logger = setup_logging('selva_plus_scraper')
 
+# El sitio publica variantes ortográficas de algunos animales del formato de
+# 100. Sin normalizarlas, se descartan 4 números (38, 75, 89 y 99).
+ALIAS_SELVA = {
+    'BUFALO': 'BUFFALO',
+    'GUAHCARO': 'GUACHARO',
+    'ANGUILA': 'ANGUILLA',
+    'HALCON': 'HALCON',
+}
+
 
 def _hora_24(time_text):
     """'08:15 AM' -> '08:00:00'. El sitio pasó a publicar los turnos a las :15;
@@ -41,7 +50,7 @@ def scrape_date(date_str, session=None, timeout=30):
             pass
         resp = session.post(URL_BASE, data={"fecha": date_str}, timeout=timeout)
         resp.raise_for_status()
-    except requests.RequestException as e:
+    except _requests.RequestException as e:
         logger.error(f"Error fetching {date_str}: {e}")
         return records
 
@@ -76,11 +85,22 @@ def scrape_date(date_str, session=None, timeout=30):
             logger.warning(f"Unknown time format '{time_text}' on {date_str}")
             continue
 
+        num_txt = num_str.strip()
+        # El formato de 101 animales distingue "00" (Ballena) de "0" (Delfín).
+        # `Numero` los colapsa a 0; `Clase` conserva la distinción (Ballena=100).
+        if num_txt == '00':
+            clase = 100
+        elif num_txt == '0':
+            clase = 0
+        else:
+            clase = numero
+
         records.append({
             "Fecha": date_str,
             "Hora": hour_24,
-            "Animal": animal.upper(),
+            "Animal": ALIAS_SELVA.get(animal.upper(), animal.upper()),
             "Numero": numero,
+            "Clase": clase,
         })
 
     logger.info(f"{date_str}: {len(records)} records scraped")
