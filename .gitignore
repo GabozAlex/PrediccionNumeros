@@ -11,6 +11,8 @@ logs/
 modelos/
 results/
 resultados/detalle_historico_*.csv
+resultados/*.pkl
+resultados/*.log
 __pycache__/
 *.pyc
 
