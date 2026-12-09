@@ -16,11 +16,14 @@ import argparse
 import datetime
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 import pandas as pd
 import requests
 from bs4 import BeautifulSoup
+
+from utils import ANIMAL_A_NUM_OFICIAL
 
 BASE = Path(__file__).resolve().parent
 URL = 'https://juegoactivo.com/resultados/animalitos/hoy'
@@ -36,6 +39,30 @@ def _a_24h(texto):
     t = texto.strip().lower().replace(' ', '')
     fmt = '%I:%M%p' if ':' in t else '%I%p'
     return datetime.datetime.strptime(t, fmt).strftime('%H:%M')
+
+
+def _clave(animal):
+    """'Delfín' -> 'DELFIN' (sin acentos, mayúsculas)."""
+    plano = unicodedata.normalize('NFD', animal.upper())
+    return ''.join(c for c in plano if unicodedata.category(c) != 'Mn')
+
+
+def _numeros(animal, texto_num, img):
+    """(número oficial del ticket, interno 0..37).
+
+    La web no muestra número en Delfín y usa imágenes 1..38 (38 = Delfín), así
+    que el oficial se toma del mapa del ticket y el interno se normaliza.
+    """
+    oficial = ANIMAL_A_NUM_OFICIAL.get(_clave(animal))
+    if oficial is None:
+        digitos = re.sub(r'\D', '', texto_num or '')
+        oficial = int(digitos) if digitos else None
+    interno = ''
+    if img and img.get('src'):
+        trozo = img['src'].rsplit('/', 1)[-1].split('.')[0]
+        if trozo.isdigit():
+            interno = str(int(trozo) % 38)
+    return oficial, interno
 
 
 def scrape_recientes(session=None, timeout=30):
@@ -73,16 +100,14 @@ def scrape_recientes(session=None, timeout=30):
             fecha = datetime.date(anio, mes, dia).isoformat()
         else:
             fecha = datetime.date.today().isoformat()
-        interno = ''
-        if img and img.get('src'):
-            trozo = img['src'].rsplit('/', 1)[-1].split('.')[0]
-            interno = trozo if trozo.isdigit() else ''
+        animal_txt = animal.get_text(strip=True).upper()
+        oficial, interno = _numeros(animal_txt, num.get_text(), img)
         registros.append({
             'fecha': fecha,
             'hora': _a_24h(hora.get_text()),
-            'num_oficial': num.get_text(strip=True).zfill(2),
+            'num_oficial': f'{oficial:02d}' if oficial is not None else '',
             'num_interno': interno,
-            'animal': animal.get_text(strip=True).upper(),
+            'animal': animal_txt,
         })
     return registros
 

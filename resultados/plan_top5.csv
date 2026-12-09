@@ -1,2 +1,6 @@
 fecha,loteria,hora,dia,cobertura,animales,stake_por_animal,total_apostado,acierto,animal_real,pago_bruto,ganancia_neta,roi_pct,nota
-2026-12-07,lotto_activo,19:00,lunes,top5,COCHINO|PERRO|GATO|BALLENA|CEBRA,50,250,si,COCHINO,1500,1250,500,"Cochino salio en el puesto 1 de la lista entregada"
+2026-12-07,lotto_activo,19:00,lunes,top5,COCHINO|PERRO|GATO|BALLENA|CEBRA,50,250,si,COCHINO,1500,1250,500,Cochino salio en el puesto 1 de la lista entregada
+2026-12-08,lotto_activo,17:00,martes,top5,JIRAFA|GALLO|TORO|AGUILA|RANA,100,500,no,ALACRAN,0,-500,-100.0,Ticket 10903381 · animalitos del Top-5; stake 100/animal (doble del plan base) · salió ALACRAN 4; fuera del Top-5
+2026-12-08,la_granjita,17:00,martes,top5,PALOMA|CABALLO|GALLO|CHIVO|MONO,100,500,si,MONO,3000,2500,500.0,Ticket 10903384 · animalitos del Top-5; stake 100/animal (doble del plan base) · MONO 13 acertó en el puesto 5
+2026-12-08,lotto_activo,19:00,martes,top5,CIEMPIES|GALLO|RATON|JIRAFA|AGUILA,100,500,si,GALLO,3000,2500,500.0,Generado tras el resultado de las 18:00 (IGUANA 24) · GALLO 21 acertó en el puesto 2
+2026-12-09,lotto_activo,17:00,miércoles,top5,LEON|MONO|CIEMPIES|COCHINO|PESCADO,100,500,no,CAIMAN,0,-500,-100.0,Lista generada 16:24 (último dato 16:00 LAPA) · salió CAIMAN 30; fuera del Top-5 · 500 Bs (U=100)
