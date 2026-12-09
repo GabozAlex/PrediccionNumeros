@@ -1,0 +1,175 @@
+"""Registro de Mega Animalitos (juegoactivo.com).
+
+Mega Animalitos sortea cada 2 minutos, paga 30x y usa 38 animales. El sitio
+solo publica los ÚLTIMOS 10 sorteos y no guarda histórico (la lotería arrancó
+el 2026-12-09), así que hay que encuestar la página cada minuto y acumular.
+
+Uso:
+    python3 mega_animalitos.py --recientes    # una pasada, imprime y guarda
+    python3 mega_animalitos.py --vigilar      # bucle cada 60 s (dejar corriendo)
+    python3 mega_animalitos.py --estado       # resumen de lo acumulado
+
+Salida: data/MegaAnimalitos.csv (fecha,hora,num_oficial,num_interno,animal)
+"""
+
+import argparse
+import datetime
+import re
+import time
+from pathlib import Path
+
+import pandas as pd
+import requests
+from bs4 import BeautifulSoup
+
+BASE = Path(__file__).resolve().parent
+URL = 'https://juegoactivo.com/resultados/animalitos/hoy'
+CSV = BASE / 'data/MegaAnimalitos.csv'
+SECCION = 'Mega Animalitos'
+HEADERS = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+                         '(KHTML, like Gecko) Chrome/126 Safari/537.36'}
+COLUMNAS = ['fecha', 'hora', 'num_oficial', 'num_interno', 'animal']
+
+
+def _a_24h(texto):
+    """'4:17pm' -> '16:17'. Tolera '4pm' sin minutos."""
+    t = texto.strip().lower().replace(' ', '')
+    fmt = '%I:%M%p' if ':' in t else '%I%p'
+    return datetime.datetime.strptime(t, fmt).strftime('%H:%M')
+
+
+def scrape_recientes(session=None, timeout=30):
+    """Últimos sorteos publicados de Mega Animalitos."""
+    session = session or requests.Session()
+    resp = session.get(URL, headers=HEADERS, timeout=timeout)
+    resp.raise_for_status()
+    soup = BeautifulSoup(resp.text, 'lxml')
+
+    cabecera = None
+    for h2 in soup.find_all('h2'):
+        texto = ' '.join(h2.get_text(' ', strip=True).split())
+        if texto == f'Resultados {SECCION}':
+            cabecera = h2
+            break
+    if cabecera is None:
+        raise RuntimeError(f'No se encontró la sección "Resultados {SECCION}"')
+
+    contenedor = cabecera.find_next('div', class_='items')
+    if contenedor is None:
+        return []
+
+    registros = []
+    for item in contenedor.select('div.item'):
+        num = item.select_one('div.number')
+        animal = item.select_one('h3.title')
+        hora = item.select_one('h4.info b')
+        img = item.select_one('div.img-box img')
+        if not (num and animal and hora):
+            continue
+        alt = img.get('alt', '') if img else ''
+        m = re.search(r'(\d{2})-(\d{2})-(\d{4})', alt)
+        if m:
+            dia, mes, anio = (int(x) for x in m.groups())
+            fecha = datetime.date(anio, mes, dia).isoformat()
+        else:
+            fecha = datetime.date.today().isoformat()
+        interno = ''
+        if img and img.get('src'):
+            trozo = img['src'].rsplit('/', 1)[-1].split('.')[0]
+            interno = trozo if trozo.isdigit() else ''
+        registros.append({
+            'fecha': fecha,
+            'hora': _a_24h(hora.get_text()),
+            'num_oficial': num.get_text(strip=True).zfill(2),
+            'num_interno': interno,
+            'animal': animal.get_text(strip=True).upper(),
+        })
+    return registros
+
+
+def guardar(registros):
+    """Añade solo los sorteos nuevos (clave fecha+hora). Devuelve cuántos."""
+    if not registros:
+        return 0
+    nuevo = pd.DataFrame(registros, columns=COLUMNAS)
+    if CSV.exists():
+        viejo = pd.read_csv(CSV, dtype=str)
+        antes = len(viejo)
+        junto = pd.concat([viejo, nuevo], ignore_index=True)
+    else:
+        antes = 0
+        junto = nuevo
+    junto = junto.drop_duplicates(subset=['fecha', 'hora'], keep='last')
+    junto = junto.sort_values(['fecha', 'hora']).reset_index(drop=True)
+    CSV.parent.mkdir(parents=True, exist_ok=True)
+    junto.to_csv(CSV, index=False)
+    return len(junto) - antes
+
+
+def estado():
+    if not CSV.exists():
+        print('Todavía no hay datos. Corre --vigilar un rato.')
+        return
+    d = pd.read_csv(CSV, dtype=str)
+    print(f'{len(d)} sorteos · {d.fecha.min()} .. {d.fecha.max()} · '
+          f'{d.fecha.nunique()} día(s)')
+    print(f'Horas cubiertas: {d.hora.min()} .. {d.hora.max()}')
+    conteo = d['animal'].value_counts()
+    print(f'\nAnimales distintos: {len(conteo)}')
+    print('Más frecuentes: ' + ', '.join(f'{a} {n}' for a, n in conteo.head(5).items()))
+    print('Menos frecuentes: ' + ', '.join(f'{a} {n}' for a, n in conteo.tail(5).items()))
+
+    interno = pd.to_numeric(d['num_interno'], errors='coerce').dropna().astype(int)
+    cuentas = interno.value_counts().reindex(range(38), fill_value=0).sort_index()
+    esperado = len(interno) / 38
+    print(f'\nEsperado por animal si es justo: {esperado:.1f}')
+    try:
+        from scipy.stats import chisquare
+        chi, p = chisquare(cuentas.values)
+        print(f'Chi-cuadrado de uniformidad (38 animales): p = {p:.4f} '
+              f'({"sin sesgo" if p > 0.05 else "POSIBLE SESGO"})')
+    except Exception as e:  # noqa: BLE001
+        print(f'(no se pudo calcular chi-cuadrado: {e})')
+
+
+def vigilar(intervalo=60):
+    print(f'Vigilando {SECCION} cada {intervalo}s. Ctrl+C para parar.')
+    session = requests.Session()
+    while True:
+        try:
+            regs = scrape_recientes(session)
+            nuevos = guardar(regs)
+            if nuevos:
+                ultimo = regs[-1]
+                print(f'  +{nuevos} · último {ultimo["hora"]} '
+                      f'{ultimo["animal"]} ({ultimo["num_oficial"]})', flush=True)
+        except Exception as e:  # noqa: BLE001
+            print(f'  error: {e}', flush=True)
+        time.sleep(intervalo)
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__)
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument('--recientes', action='store_true')
+    g.add_argument('--vigilar', action='store_true')
+    g.add_argument('--estado', action='store_true')
+    p.add_argument('--intervalo', type=int, default=60)
+    args = p.parse_args(argv)
+
+    if args.estado:
+        estado()
+        return 0
+    if args.recientes:
+        regs = scrape_recientes()
+        for r in regs:
+            print(f'  {r["fecha"]} {r["hora"]}  {r["num_oficial"]} {r["animal"]:<10} '
+                  f'(interno {r["num_interno"]})')
+        print(f'\n{len(regs)} sorteos · nuevos guardados: {guardar(regs)}')
+        return 0
+    vigilar(args.intervalo)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
