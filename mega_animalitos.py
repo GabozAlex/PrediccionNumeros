@@ -132,6 +132,34 @@ def estado():
         print(f'(no se pudo calcular chi-cuadrado: {e})')
 
 
+def huecos():
+    """Sorteos que faltan entre el primero y el último de cada día (cada 2 min)."""
+    if not CSV.exists():
+        print('Todavía no hay datos.')
+        return
+    d = pd.read_csv(CSV, dtype=str)
+    total_falta = 0
+    for fecha, g in d.groupby('fecha'):
+        horas = sorted(g['hora'])
+        ini = datetime.datetime.combine(datetime.date.fromisoformat(fecha),
+                                        datetime.time.fromisoformat(horas[0]))
+        fin = datetime.datetime.combine(datetime.date.fromisoformat(fecha),
+                                        datetime.time.fromisoformat(horas[-1]))
+        esperados = []
+        t = ini
+        while t <= fin:
+            esperados.append(t.strftime('%H:%M'))
+            t += datetime.timedelta(minutes=2)
+        faltan = [h for h in esperados if h not in set(horas)]
+        total_falta += len(faltan)
+        estado_txt = 'sin huecos' if not faltan else f'faltan {len(faltan)}'
+        print(f'{fecha}: {len(horas)} registrados de {len(esperados)} posibles '
+              f'({horas[0]}..{horas[-1]}) → {estado_txt}')
+        if faltan:
+            print('   ' + ', '.join(faltan[:15]) + (' …' if len(faltan) > 15 else ''))
+    print(f'\nTotal de sorteos perdidos en la ventana observada: {total_falta}')
+
+
 def vigilar(intervalo=60):
     print(f'Vigilando {SECCION} cada {intervalo}s. Ctrl+C para parar.')
     session = requests.Session()
@@ -154,11 +182,15 @@ def main(argv=None):
     g.add_argument('--recientes', action='store_true')
     g.add_argument('--vigilar', action='store_true')
     g.add_argument('--estado', action='store_true')
+    g.add_argument('--huecos', action='store_true')
     p.add_argument('--intervalo', type=int, default=60)
     args = p.parse_args(argv)
 
     if args.estado:
         estado()
+        return 0
+    if args.huecos:
+        huecos()
         return 0
     if args.recientes:
         regs = scrape_recientes()
