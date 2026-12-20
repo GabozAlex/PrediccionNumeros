@@ -1,28 +1,13 @@
-# Archivos de datos (no subir a GitHub)
-*.xlsx
-!data/*.xlsx
-*.xls
-lotto_backup.json
-lotto.db
-*.txt
-
-# Carpetas generadas
-logs/
-modelos/
-results/
-resultados/detalle_historico_*.csv
-resultados/*.pkl
-resultados/*.log
 __pycache__/
-*.pyc
-
-# Archivos del sistema
-.DS_Store
-Thumbs.db
-
-# Entornos virtuales
-venv/
-env/
-.venv/
-# Salida de CatBoost
-catboost_info/
+*.py[cod]
+.pytest_cache/
+*.log
+resultados/*.pkl
+resultados/*.xlsx
+resultados/*.csv
+resultados/*.json
+modelos/
+assets/
+.env
+.env.*
+*.env

@@ -1,0 +1,54 @@
+name: Lista Top-5 La Granjita
+
+# Hora local de Venezuela = UTC-4.
+#   16:10 local = 20:10 UTC
+#   18:10 local = 22:10 UTC
+# El cron solo corre sábado (6 en UTC = sábado).
+on:
+  schedule:
+    - cron: '10 20 * * 6'
+    - cron: '10 22 * * 6'
+  workflow_dispatch:
+    inputs:
+      hora:
+        description: 'Hora objetivo de La Granjita'
+        required: true
+        default: '17:00'
+        type: choice
+        options:
+          - '17:00'
+          - '19:00'
+
+jobs:
+  enviar:
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/Caracas
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Elegir hora
+        id: cfg
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "hora=${{ inputs.hora }}" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.schedule }}" = "10 20 * * 6" ]; then
+            echo "hora=17:00" >> "$GITHUB_OUTPUT"
+          else
+            echo "hora=19:00" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enviar lista a Telegram
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python enviar_lista.py --hora "${{ steps.cfg.outputs.hora }}"

@@ -1,7 +1,7 @@
 """Lógica del bot de Telegram sin red: calendario, próxima jugada y avisos.
 
-No toca la API de Telegram ni el Excel: solo comprueba que el plan y los
-horarios de aviso son los que dicta `Plan de Apuestas.md`.
+Plan vigente: solo La Granjita, sábados 17:00 y 19:00, avisos a las 16:10 y
+18:10 (50 minutos antes, con el sorteo inmediatamente anterior publicado).
 """
 
 import datetime
@@ -13,61 +13,51 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bot_telegram import PLAN, _avisos_pendientes, _proxima_jugada
 
 # Fechas de referencia (2026): 9 = miércoles, 12 = sábado, 13 = domingo,
-# 14 = lunes, 15 = martes.
+# 14 = lunes, 19 = sábado siguiente.
 MIE = datetime.date(2026, 12, 9)
 SAB = datetime.date(2026, 12, 12)
 DOM = datetime.date(2026, 12, 13)
 LUN = datetime.date(2026, 12, 14)
+SAB2 = datetime.date(2026, 12, 19)
 
 
 def _dt(fecha, hora, minuto=0):
     return datetime.datetime(fecha.year, fecha.month, fecha.day, hora, minuto)
 
 
-def test_plan_nucleo_y_satelites():
-    # Lunes a viernes: Lotto Activo 17:00 y 19:00.
-    for dia in range(5):
-        assert PLAN[dia]['lotto_activo'] == ['17:00', '19:00']
-    # Sábado: las dos loterías, con el satélite de las 13:00.
-    assert PLAN[5]['lotto_activo'] == ['17:00', '19:00']
-    assert PLAN[5]['la_granjita'] == ['13:00', '17:00', '19:00']
-    # Domingo: solo La Granjita (nunca Lotto Activo).
-    assert set(PLAN[6]) == {'la_granjita'}
-    # Martes: el satélite de La Granjita a las 17:00.
-    assert PLAN[1]['la_granjita'] == ['17:00']
+def test_plan_solo_sabado_granjita():
+    assert PLAN == {5: {'la_granjita': ['17:00', '19:00']}}
 
 
 def test_proxima_jugada():
-    assert _proxima_jugada(_dt(MIE, 10)) == ('lotto_activo', '17:00', MIE)
-    assert _proxima_jugada(_dt(MIE, 18)) == ('lotto_activo', '19:00', MIE)
-    # Después de las 19:00 se salta al día siguiente.
-    assert _proxima_jugada(_dt(MIE, 20)) == ('lotto_activo', '17:00',
-                                              datetime.date(2026, 12, 10))
-    # Sábado por la mañana manda el satélite de las 13:00.
-    assert _proxima_jugada(_dt(SAB, 11)) == ('la_granjita', '13:00', SAB)
-    # Domingo por la mañana: La Granjita 17:00.
-    assert _proxima_jugada(_dt(DOM, 10)) == ('la_granjita', '17:00', DOM)
-    # Domingo por la noche salta al lunes de Lotto Activo.
-    assert _proxima_jugada(_dt(DOM, 20)) == ('lotto_activo', '17:00', LUN)
-    # Filtro por lotería: desde el miércoles, la próxima Granjita es el sábado.
+    # Entre semana y domingo se salta al sábado siguiente.
+    assert _proxima_jugada(_dt(MIE, 10)) == ('la_granjita', '17:00', SAB)
+    assert _proxima_jugada(_dt(DOM, 10)) == ('la_granjita', '17:00', SAB2)
+    assert _proxima_jugada(_dt(LUN, 10)) == ('la_granjita', '17:00', SAB2)
+    # Sábado: 17:00 y luego 19:00; después se salta al sábado siguiente.
+    assert _proxima_jugada(_dt(SAB, 11)) == ('la_granjita', '17:00', SAB)
+    assert _proxima_jugada(_dt(SAB, 18)) == ('la_granjita', '19:00', SAB)
+    assert _proxima_jugada(_dt(SAB, 20)) == ('la_granjita', '17:00', SAB2)
+    # El filtro por lotería da el mismo resultado (es la única del plan).
     assert _proxima_jugada(_dt(MIE, 10), solo_slug='la_granjita') == (
-        'la_granjita', '13:00', SAB)
+        'la_granjita', '17:00', SAB)
 
 
 def test_ventana_de_avisos():
     estado = {'chats': [1], 'enviados': {}}
-    # 15 minutos antes, ni antes ni después del sorteo.
-    assert _avisos_pendientes(_dt(MIE, 16, 44), estado) == []
-    assert _avisos_pendientes(_dt(MIE, 16, 45), estado) == [
-        ('lotto_activo:17:00', 'lotto_activo', '17:00')]
-    assert _avisos_pendientes(_dt(MIE, 16, 59), estado) != []
-    assert _avisos_pendientes(_dt(MIE, 17, 0), estado) == []
+    # 50 minutos antes: 16:10 para el sorteo de las 17:00.
+    assert _avisos_pendientes(_dt(SAB, 16, 9), estado) == []
+    assert _avisos_pendientes(_dt(SAB, 16, 10), estado) == [
+        ('la_granjita:17:00', 'la_granjita', '17:00')]
+    assert _avisos_pendientes(_dt(SAB, 16, 59), estado) != []
+    assert _avisos_pendientes(_dt(SAB, 17, 0), estado) == []
+    # Segundo aviso: 18:10 para las 19:00.
+    assert _avisos_pendientes(_dt(SAB, 18, 10), estado) == [
+        ('la_granjita:19:00', 'la_granjita', '19:00')]
     # Un aviso ya enviado no se repite.
-    ya = {'chats': [1], 'enviados': {MIE.isoformat(): ['lotto_activo:17:00']}}
-    assert _avisos_pendientes(_dt(MIE, 16, 50), ya) == []
-    # Domingo: La Granjita 17:00 y 19:00, nada de Lotto Activo.
-    claves = [c for c, _, _ in _avisos_pendientes(_dt(DOM, 16, 50), estado)]
-    assert claves == ['la_granjita:17:00']
-    # Sábado por la mañana: el satélite de las 13:00.
-    claves = [c for c, _, _ in _avisos_pendientes(_dt(SAB, 12, 50), estado)]
-    assert claves == ['la_granjita:13:00']
+    ya = {'chats': [1], 'enviados': {SAB.isoformat(): ['la_granjita:17:00']}}
+    assert _avisos_pendientes(_dt(SAB, 16, 50), ya) == []
+    # Ni domingo ni lunes tienen avisos.
+    for dia in (DOM, LUN):
+        for hora in (16, 18):
+            assert _avisos_pendientes(_dt(dia, hora, 10), estado) == []

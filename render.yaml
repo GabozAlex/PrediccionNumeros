@@ -1,0 +1,15 @@
+services:
+  - type: worker
+    name: loteria-granjita-bot
+    runtime: docker
+    plan: 0.5c-512mb
+    region: oregon
+    envVars:
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: TZ
+        value: America/Caracas
+      - key: PYTHONUNBUFFERED
+        value: "1"

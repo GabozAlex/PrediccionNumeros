@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.log
+.git/
+.gitignore
+.pytest_cache/
+resultados/
+tests/
+modelos/
+Notas/
+assets/

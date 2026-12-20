@@ -1,30 +1,31 @@
 """Bot de Telegram para pedir la lista Top-5 desde el teléfono.
 
+Plan vigente: solo La Granjita, sábados 17:00 y 19:00, Top-5 a U=25.
+
 No usa librerías nuevas: habla con la API de Telegram por HTTP con `requests`
 (el sistema tiene PEP 668, así que nada de `pip install`).
 
 Configuración (una sola vez):
     1. En Telegram, habla con @BotFather -> /newbot -> copia el token.
     2. Guarda el token en ~/.config/prediccion_numeros/telegram.env:
-           TELEGRAM_TOKEN=123456:ABC-DEF...
+            TELEGRAM_TOKEN=123456:ABC-DEF...
     3. Arranca el bot desde la carpeta del repo:
-           python3 bot_telegram.py
+            python3 bot_telegram.py
     4. En Telegram, abre tu bot y manda /start.
 
 Comandos:
     /start          registra tu chat y muestra la ayuda
-    /siguiente      próxima jugada del plan (la hora más cercana)
-    /lotto          próxima de Lotto Activo
-    /granjita       próxima de La Granjita
-    /l17 /l19       Lotto Activo a las 17:00 / 19:00
-    /g13 /g17 /g19  La Granjita a las 13:00 / 17:00 / 19:00
+    /siguiente      próxima jugada del plan (sábado 17:00 o 19:00)
+    /granjita       próxima jugada de La Granjita
+    /g17 /g19       La Granjita a las 17:00 / 19:00
     /plan           calendario semanal
 
-Además, si se arranca sin `--sin-avisos`, manda solo la lista 15 minutos antes
-de cada jugada del plan (16:45, 18:45 y sábado 12:45).
+Además, si se arranca sin `--sin-avisos`, manda la lista 50 minutos antes de
+cada sorteo (16:10 y 18:10), con el resultado inmediatamente anterior ya
+publicado.
 
 Importante: la lista se calcula SIEMPRE con los resultados ya publicados. Por
-eso los avisos se mandan 15 minutos antes y no por la mañana: una lista
+eso los avisos salen a las 16:10 y 18:10 y no por la mañana: una lista
 congelada desde el día anterior baja del 22 % al 10 % de acierto.
 """
 
@@ -51,22 +52,14 @@ API = 'https://api.telegram.org/bot{token}/{metodo}'
 
 # slug -> (nombre para actualizar_datos, módulo scraper, emoji)
 LOTERIAS = {
-    'lotto_activo': ('Lotto Activo', 'scraper_lotto', '🎰'),
     'la_granjita': ('La Granjita', 'scraper_la_granjita', '🐮'),
 }
 
-# Plan cerrado: día de la semana (lunes=0) -> {slug: [horas]}
+# Plan cerrado: solo sábado (lunes=0) -> {slug: [horas]}.
 PLAN = {
-    0: {'lotto_activo': ['17:00', '19:00']},
-    1: {'lotto_activo': ['17:00', '19:00'], 'la_granjita': ['17:00']},
-    2: {'lotto_activo': ['17:00', '19:00']},
-    3: {'lotto_activo': ['17:00', '19:00']},
-    4: {'lotto_activo': ['17:00', '19:00']},
-    5: {'lotto_activo': ['17:00', '19:00'],
-        'la_granjita': ['13:00', '17:00', '19:00']},
-    6: {'la_granjita': ['17:00', '19:00']},
+    5: {'la_granjita': ['17:00', '19:00']},
 }
-MINUTOS_ANTES = 15
+MINUTOS_ANTES = 50
 DIAS = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
 
 
@@ -114,12 +107,19 @@ def _enviar(chat_id, texto):
 # ---------------------------------------------------------------------------
 
 def _leer_estado():
+    estado = {'chats': [], 'enviados': {}}
     if FICHERO_ESTADO.exists():
         try:
-            return json.loads(FICHERO_ESTADO.read_text())
+            estado = json.loads(FICHERO_ESTADO.read_text())
         except json.JSONDecodeError:
             pass
-    return {'chats': [], 'enviados': {}}
+    # En despliegues sin disco persistente, el chat se toma de una variable.
+    fijo = os.environ.get('TELEGRAM_CHAT_ID', '').strip()
+    if fijo:
+        chat = int(fijo) if fijo.lstrip('-').isdigit() else fijo
+        if chat not in estado['chats']:
+            estado['chats'].append(chat)
+    return estado
 
 
 def _guardar_estado(estado):
@@ -160,7 +160,7 @@ def _formato_lista(slug, hora, tabla, ctx, datos):
     lineas = [f'<b>{emoji} {nombre} · {hora[:5]}</b>',
               f'Sorteo: {ctx["fecha"]:%d/%m %H:%M} · anterior: {ctx["prev_animal"]}']
     if ctx['fecha'].date() != datetime.date.today():
-        lineas.append('⚠️ Esa hora ya pasó hoy: esta lista es para el próximo día.')
+        lineas.append('⚠️ Esa hora ya pasó hoy: esta lista es para el próximo sábado.')
     lineas.append('')
     for i, fila in tabla.iterrows():
         num = ANIMAL_A_NUM_OFICIAL.get(fila['animal'])
@@ -182,7 +182,7 @@ def _proxima_jugada(momento=None, solo_slug=None):
     """(slug, hora, fecha) de la próxima jugada del plan desde `momento`."""
     ahora = momento or datetime.datetime.now()
     mejor = None
-    for salto in range(8):
+    for salto in range(14):
         fecha = (ahora + datetime.timedelta(days=salto)).date()
         for slug, horas in PLAN.get(fecha.weekday(), {}).items():
             if solo_slug and slug != solo_slug:
@@ -202,13 +202,12 @@ def _proxima_jugada(momento=None, solo_slug=None):
 
 AYUDA = (
     '<b>Lista Top-5</b>\n\n'
-    '/siguiente — próxima jugada del plan\n'
-    '/lotto — próxima de Lotto Activo\n'
+    '/siguiente — próxima jugada (sábado 17:00 o 19:00)\n'
     '/granjita — próxima de La Granjita\n'
-    '/l17 /l19 — Lotto Activo 17:00 / 19:00\n'
-    '/g13 /g17 /g19 — La Granjita 13:00 / 17:00 / 19:00\n'
+    '/g17 /g19 — La Granjita 17:00 / 19:00\n'
     '/plan — calendario semanal\n\n'
-    'Los avisos automáticos llegan 15 min antes de cada jugada.'
+    'Avisos automáticos: sábado 16:10 y 18:10.\n'
+    'Plan: solo La Granjita, Top-5 a U=25.\n'
 )
 
 
@@ -225,8 +224,7 @@ def _responder(chat_id, texto, estado):
 
 def _manejar(chat_id, texto, estado):
     cmd, args = _comando(texto)
-    fijos = {'/l17': ('lotto_activo', '17:00'), '/l19': ('lotto_activo', '19:00'),
-             '/g13': ('la_granjita', '13:00'), '/g17': ('la_granjita', '17:00'),
+    fijos = {'/g17': ('la_granjita', '17:00'),
              '/g19': ('la_granjita', '19:00')}
 
     if cmd in ('/start', '/ayuda', '/help'):
@@ -239,10 +237,9 @@ def _manejar(chat_id, texto, estado):
         _responder(chat_id, _predecir(slug, hora), estado)
         return True
 
-    if cmd in ('/lotto', '/granjita'):
-        slug = 'lotto_activo' if cmd == '/lotto' else 'la_granjita'
-        _, hora, _ = _proxima_jugada(solo_slug=slug)
-        _responder(chat_id, _predecir(slug, hora), estado)
+    if cmd == '/granjita':
+        _, hora, _ = _proxima_jugada(solo_slug='la_granjita')
+        _responder(chat_id, _predecir('la_granjita', hora), estado)
         return True
 
     if cmd in ('/siguiente', '/hoy', '/lista'):
@@ -252,10 +249,6 @@ def _manejar(chat_id, texto, estado):
             return True
         textos = [f'<b>Próxima jugada: {DIAS[fecha.weekday()]} {hora}</b>',
                   _predecir(slug, hora)]
-        # Si a esa misma hora toca otra lotería del plan, se manda también.
-        for otro in PLAN.get(fecha.weekday(), {}):
-            if otro != slug and hora in PLAN[fecha.weekday()][otro]:
-                textos.append(_predecir(otro, hora))
         _responder(chat_id, '\n\n'.join(textos), estado)
         return True
 
@@ -270,7 +263,8 @@ def _manejar(chat_id, texto, estado):
                               f'{", ".join(horas)}')
             lineas.append(f'<b>{DIAS[d].capitalize()}</b> — ' + ' · '.join(partes))
         lineas.append('')
-        lineas.append('Núcleo 100 Bs/animal · satélites (LG mar 17:00, sáb 13:00) 50 Bs')
+        lineas.append('Top-5 a U=25 · 2 boletas por sábado · 40 boletas pre-registradas')
+        lineas.append('Avisos: sábado 16:10 y 18:10.')
         _responder(chat_id, '\n'.join(lineas), estado)
         return True
 
