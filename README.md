@@ -36,6 +36,17 @@ Alternativa:
 python -m ui.main
 ```
 
+## Bot de Telegram y automatización (plan vigente)
+
+Plan operativo actual: **solo La Granjita, sábados 17:00 y 19:00**, Top-5 a U=25 (125 Bs por boleta), apuesta plana. No se registra ninguna jugada sin confirmación de compra.
+
+- `bot_telegram.py`: bot por polling (HTTP con `requests`, sin librerías extra). Comandos: `/g17`, `/g19`, `/granjita`, `/siguiente`, `/plan`. Lee `TELEGRAM_TOKEN` desde entorno o `~/.config/prediccion_numeros/telegram.env`.
+- `enviar_lista.py`: envía una lista a Telegram (pensado para CI). Requiere `TELEGRAM_TOKEN` y `TELEGRAM_CHAT_ID`.
+- `.github/workflows/lista_granjita.yml`: GitHub Actions gratuito; envía la lista sola los sábados a las **16:10** (para 17:00) y **18:10** (para 19:00), hora Venezuela, y permite `Run workflow` manual.
+- `sesion.py` / `cerrar_jugada.py`: control del ciclo (pendientes, registro y cierre contra el resultado real).
+
+Despliegue: ver [`DEPLOY_GITHUB_ACTIONS.md`](DEPLOY_GITHUB_ACTIONS.md) y [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md). No guardes tokens en el repo.
+
 ## Interfaz (resumen)
 
 - **Predicción**: elegir lotería/método/Top y generar predicciones (incluye opciones como GxHora y métodos de frecuencia/Markov según la UI). También incluye los modelos de Machine Learning como métodos `ML: …`.
