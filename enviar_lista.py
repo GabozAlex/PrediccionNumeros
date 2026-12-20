@@ -59,7 +59,7 @@ def main(argv=None):
     ultimo = datos.loc[datos['Timestamp'].idxmax()]
     lineas = [
         f'<b>🐮 La Granjita · {args.hora}</b>',
-        f'Sorteo: {ctx["fecha"]:%d/%m %H:%M} · anterior: {ctx["prev_animal"]}',
+        f'Sorteo: {ctx["fecha"]:%d/%m %H:%M} · anterior: {ctx["prev_animal"]} ({ultimo["Timestamp"]:%d/%m %H:%M})',
         '',
     ]
     for i, fila in tabla.iterrows():

@@ -158,7 +158,7 @@ def _formato_lista(slug, hora, tabla, ctx, datos):
     nombre = LOTERIAS[slug][0]
     ultimo = datos.loc[datos['Timestamp'].idxmax()]
     lineas = [f'<b>{emoji} {nombre} · {hora[:5]}</b>',
-              f'Sorteo: {ctx["fecha"]:%d/%m %H:%M} · anterior: {ctx["prev_animal"]}']
+              f'Sorteo: {ctx["fecha"]:%d/%m %H:%M} · anterior: {ctx["prev_animal"]} ({ultimo["Timestamp"]:%d/%m %H:%M})']
     if ctx['fecha'].date() != datetime.date.today():
         lineas.append('⚠️ Esa hora ya pasó hoy: esta lista es para el próximo sábado.')
     lineas.append('')
